@@ -1,0 +1,796 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_3d_controller/flutter_3d_controller.dart';
+import 'package:flutter_bluetooth_serial/flutter_bluetooth_serial.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:on_audio_query/on_audio_query.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:installed_apps/installed_apps.dart';
+import 'package:installed_apps/app_info.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  SystemChrome.setPreferredOrientations([
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ]);
+  runApp(const CarismaLauncherApp());
+}
+
+class CarismaLauncherApp extends StatelessWidget {
+  const CarismaLauncherApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      themeMode: ThemeMode.dark,
+      darkTheme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: Colors.black,
+        canvasColor: Colors.black,
+        dialogBackgroundColor: Colors.black,
+        colorScheme: const ColorScheme.dark(
+          surface: Colors.black,
+          primary: Colors.cyanAccent,
+        ),
+      ),
+      home: const CarDashboardScreen(),
+    );
+  }
+}
+
+class CarDashboardScreen extends StatefulWidget {
+  const CarDashboardScreen({super.key});
+
+  @override
+  State<CarDashboardScreen> createState() => _CarDashboardScreenState();
+}
+
+class _CarDashboardScreenState extends State<CarDashboardScreen> {
+  final OnAudioQuery _audioQuery = OnAudioQuery();
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  List<SongModel> _songs = [];
+  int _currentIndex = -1;
+  bool _isPlaying = false;
+
+  BluetoothConnection? _obdConnection;
+  bool _obdConnected = false;
+  String _obdStatus = "OBD Aranıyor...";
+  int _speedKmh = 0;
+  int _rpm = 0;
+  int _coolantTemp = 0;
+  int _engineLoad = 0;
+  String _voltage = "0.0 V";
+  bool _showBigHud = false;
+
+  Timer? _obdPollingTimer;
+  Timer? _reconnectTimer;
+  String _buffer = "";
+  String _lastCommand = "";
+
+  @override
+  void initState() {
+    super.initState();
+    _initPermissionsAndStart();
+    _audioPlayer.playerStateStream.listen((state) {
+      if (mounted) setState(() => _isPlaying = state.playing);
+    });
+  }
+
+  Future<void> _initPermissionsAndStart() async {
+    await [
+      Permission.audio,
+      Permission.storage,
+      Permission.bluetoothConnect,
+      Permission.bluetoothScan,
+    ].request();
+
+    _loadSongs();
+    _autoConnectObd();
+
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!_obdConnected) _autoConnectObd();
+    });
+  }
+
+  Future<void> _autoConnectObd() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      String? savedAddress = prefs.getString('obd_mac_address');
+
+      if (savedAddress == null) {
+        List<BluetoothDevice> bonded = await FlutterBluetoothSerial.instance.getBondedDevices();
+        for (var device in bonded) {
+          final name = (device.name ?? "").toUpperCase();
+          if (name.contains("OBD") || name.contains("ELM") || name.contains("V-LINK")) {
+            savedAddress = device.address;
+            await prefs.setString('obd_mac_address', savedAddress);
+            break;
+          }
+        }
+      }
+
+      if (savedAddress == null) {
+        if (mounted) setState(() => _obdStatus = "Cihaz Seç (Dokun)");
+        return;
+      }
+
+      if (mounted) setState(() => _obdStatus = "Bağlanıyor...");
+      _obdConnection = await BluetoothConnection.toAddress(savedAddress);
+
+      if (mounted) {
+        setState(() {
+          _obdConnected = true;
+          _obdStatus = "OBD Bağlı";
+        });
+      }
+
+      _obdConnection!.input!.listen(_onObdDataReceived).onDone(() {
+        if (mounted) {
+          setState(() {
+            _obdConnected = false;
+            _obdStatus = "Bağlantı Koptu";
+          });
+        }
+        _obdPollingTimer?.cancel();
+      });
+
+      await _sendObdCommand("ATZ");
+      await Future.delayed(const Duration(milliseconds: 600));
+      await _sendObdCommand("ATE0");
+      await Future.delayed(const Duration(milliseconds: 200));
+      await _sendObdCommand("ATSP0");
+      await Future.delayed(const Duration(milliseconds: 300));
+
+      int step = 0;
+      _obdPollingTimer?.cancel();
+      _obdPollingTimer = Timer.periodic(const Duration(milliseconds: 350), (_) async {
+        if (!_obdConnected) return;
+        switch (step) {
+          case 0:
+            await _sendObdCommand("010D");
+            break;
+          case 1:
+            await _sendObdCommand("010C");
+            break;
+          case 2:
+            await _sendObdCommand("0105");
+            break;
+          case 3:
+            await _sendObdCommand("0104");
+            break;
+          case 4:
+            await _sendObdCommand("ATRV");
+            break;
+        }
+        step = (step + 1) % 5;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _obdConnected = false;
+          _obdStatus = "OBD Bekleniyor";
+        });
+      }
+    }
+  }
+
+  Future<void> _sendObdCommand(String cmd) async {
+    if (_obdConnection != null && _obdConnection!.isConnected) {
+      _lastCommand = cmd;
+      _obdConnection!.output.add(Uint8List.fromList(utf8.encode("$cmd\r")));
+      await _obdConnection!.output.allSent;
+    }
+  }
+
+  void _onObdDataReceived(Uint8List data) {
+    _buffer += utf8.decode(data, allowMalformed: true);
+    if (_buffer.contains('>')) {
+      final clean = _buffer.replaceAll('>', '').replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
+      _buffer = "";
+      _parseObdResponse(clean);
+    }
+  }
+
+  void _parseObdResponse(String response) {
+    if (!mounted) return;
+
+    if (_lastCommand == "ATRV" && response.contains("V")) {
+      setState(() => _voltage = response);
+      return;
+    }
+
+    final parts = response.split(RegExp(r'\s+')).where((e) => e.length == 2).toList();
+
+    int idxSpeed = parts.indexOf("0D");
+    if (idxSpeed != -1 && idxSpeed + 1 < parts.length) {
+      final val = int.tryParse(parts[idxSpeed + 1], radix: 16);
+      if (val != null) setState(() => _speedKmh = val);
+    }
+
+    int idxRpm = parts.indexOf("0C");
+    if (idxRpm != -1 && idxRpm + 2 < parts.length) {
+      final a = int.tryParse(parts[idxRpm + 1], radix: 16);
+      final b = int.tryParse(parts[idxRpm + 2], radix: 16);
+      if (a != null && b != null) setState(() => _rpm = ((a * 256) + b) ~/ 4);
+    }
+
+    int idxTemp = parts.indexOf("05");
+    if (idxTemp != -1 && idxTemp + 1 < parts.length) {
+      final val = int.tryParse(parts[idxTemp + 1], radix: 16);
+      if (val != null) setState(() => _coolantTemp = val - 40);
+    }
+
+    int idxLoad = parts.indexOf("04");
+    if (idxLoad != -1 && idxLoad + 1 < parts.length) {
+      final val = int.tryParse(parts[idxLoad + 1], radix: 16);
+      if (val != null) setState(() => _engineLoad = (val * 100) ~/ 255);
+    }
+  }
+
+  Future<void> _selectObdDeviceDialog() async {
+    List<BluetoothDevice> bonded = await FlutterBluetoothSerial.instance.getBondedDevices();
+    if (!mounted) return;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.black,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: Colors.cyanAccent, width: 1),
+        ),
+        title: const Text("OBD2 Cihazını Seçin"),
+        content: SizedBox(
+          width: 300,
+          height: 220,
+          child: bonded.isEmpty
+              ? const Center(child: Text("Eşleşmiş Bluetooth cihazı yok.\nÖnce Android ayarlarından OBDII'yi eşleştirin."))
+              : ListView.builder(
+                  itemCount: bonded.length,
+                  itemBuilder: (_, i) => ListTile(
+                    leading: const Icon(Icons.bluetooth, color: Colors.cyanAccent),
+                    title: Text(bonded[i].name ?? "Bilinmeyen Cihaz"),
+                    subtitle: Text(bonded[i].address, style: const TextStyle(fontSize: 11)),
+                    onTap: () async {
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setString('obd_mac_address', bonded[i].address);
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      _obdConnection?.dispose();
+                      _autoConnectObd();
+                    },
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _loadSongs() async {
+    List<SongModel> songs = await _audioQuery.querySongs(
+      sortType: SongSortType.TITLE,
+      orderType: OrderType.ASC_OR_SMALLER,
+      uriType: UriType.EXTERNAL,
+      ignoreCase: true,
+    );
+    if (mounted) setState(() => _songs = songs);
+  }
+
+  Future<void> _playSong(int index) async {
+    if (index < 0 || index >= _songs.length) return;
+    setState(() => _currentIndex = index);
+    await _audioPlayer.setAudioSource(AudioSource.uri(Uri.parse(_songs[index].uri!)));
+    await _audioPlayer.play();
+  }
+
+  void _openAppsMenu() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.black,
+      isScrollControlled: true,
+      builder: (_) => const AppsDrawerSheet(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _obdPollingTimer?.cancel();
+    _reconnectTimer?.cancel();
+    _obdConnection?.dispose();
+    _audioPlayer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentSong = (_currentIndex >= 0 && _currentIndex < _songs.length)
+        ? _songs[_currentIndex]
+        : null;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Container(
+        color: Colors.black,
+Kodu dikkatli kullanın.
+padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+child: Row(
+children: [
+Expanded(
+flex: 28,
+child: Column(
+children: [
+Expanded(
+flex: 4,
+child: _BlackCard(
+child: InkWell(
+onTap: () => InstalledApps.startApp("com.google.android.apps.maps"),
+child: const Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+mainAxisAlignment: MainAxisAlignment.spaceBetween,
+children: [
+Row(
+children: [
+Icon(Icons.navigation_rounded, color: Colors.cyanAccent, size: 20),
+SizedBox(width: 8),
+Text("NAVİGASYON", style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1)),
+],
+),
+Center(child: Icon(Icons.map_outlined, size: 42, color: Colors.white24)),
+Text("Haritayı Açmak İçin Dokun", style: TextStyle(fontSize: 12, color: Colors.white60)),
+],
+),
+),
+),
+),
+const SizedBox(height: 12),
+Expanded(
+flex: 5,
+child: _BlackCard(
+child: InkWell(
+onTap: _selectObdDeviceDialog,
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+mainAxisAlignment: MainAxisAlignment.spaceBetween,
+children: [
+Row(
+mainAxisAlignment: MainAxisAlignment.spaceBetween,
+children: [
+const Row(
+children: [
+Icon(Icons.speed_rounded, color: Colors.cyanAccent, size: 18),
+SizedBox(width: 6),
+Text("OBD2 TELEMETRİ", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+],
+),
+Container(
+padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+decoration: BoxDecoration(
+color: _obdConnected ? Colors.green.withValues(alpha: 0.25) : Colors.orange.withValues(alpha: 0.2),
+borderRadius: BorderRadius.circular(6),
+),
+child: Text(
+_obdStatus,
+style: TextStyle(
+fontSize: 10,
+color: _obdConnected ? Colors.greenAccent : Colors.orangeAccent,
+fontWeight: FontWeight.bold,
+),
+),
+),
+],
+),
+Row(
+crossAxisAlignment: CrossAxisAlignment.baseline,
+textBaseline: TextBaseline.alphabetic,
+children: [
+Text(
+"$_rpm",
+style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white),
+),
+const SizedBox(width: 6),
+const Text("RPM", style: TextStyle(fontSize: 13, color: Colors.cyanAccent)),
+],
+),
+_infoRow("Motor Yükü", "%$_engineLoad", (_engineLoad / 100).clamp(0.0, 1.0), Colors.cyanAccent),
+_infoRow("Hararet", "$_coolantTemp °C", (_coolantTemp / 120).clamp(0.0, 1.0),
+_coolantTemp > 100 ? Colors.redAccent : Colors.cyanAccent),
+],
+),
+),
+),
+),
+],
+),
+),
+Expanded(
+flex: 42,
+child: Stack(
+alignment: Alignment.center,
+children: [
+Positioned.fill(
+child: Flutter3DViewer(
+src: 'assets/carisma.glb',
+enableTouch: true,
+progressBarColor: Colors.cyanAccent,
+),
+),
+Positioned(
+top: 2,
+left: 8,
+right: 8,
+child: Container(
+padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+decoration: BoxDecoration(
+color: Colors.black.withValues(alpha: 0.8),
+borderRadius: BorderRadius.circular(14),
+border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.4), width: 1),
+),
+child: Row(
+mainAxisAlignment: MainAxisAlignment.spaceAround,
+children: [
+GestureDetector(
+onTap: () => setState(() => _showBigHud = !_showBigHud),
+child: Container(
+padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+decoration: BoxDecoration(
+color: _showBigHud ? Colors.cyanAccent.withValues(alpha: 0.2) : Colors.transparent,
+borderRadius: BorderRadius.circular(8),
+border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.6)),
+),
+child: _hudMetric(Icons.speed_rounded, "HIZ", "$_speedKmh km/s", Colors.cyanAccent),
+),
+),
+_hudMetric(Icons.thermostat_rounded, "HARARET", "$_coolantTemp °C",
+_coolantTemp > 100 ? Colors.redAccent : Colors.white),
+_hudMetric(Icons.battery_charging_full_rounded, "VOLTAJ", _voltage, Colors.greenAccent),
+],
+),
+),
+),
+if (_showBigHud)
+Positioned(
+top: 50,
+left: 6,
+right: 6,
+child: GestureDetector(
+onTap: () => setState(() => _showBigHud = false),
+child: Container(
+padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+decoration: BoxDecoration(
+color: Colors.black.withValues(alpha: 0.55),
+borderRadius: BorderRadius.circular(20),
+border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.5), width: 1.2),
+),
+child: Row(
+mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+children: [
+Column(
+crossAxisAlignment: CrossAxisAlignment.end,
+mainAxisSize: MainAxisSize.min,
+children: [
+_sideHudItem("DEVİR", "$_rpm RPM", Colors.cyanAccent),
+const SizedBox(height: 10),
+_sideHudItem("HARARET", "$_coolantTemp °C",
+_coolantTemp > 100 ? Colors.redAccent : Colors.white),
+],
+),
+Container(
+width: 108,
+height: 108,
+decoration: BoxDecoration(
+shape: BoxShape.circle,
+color: Colors.black.withValues(alpha: 0.45),
+border: Border.all(color: Colors.cyanAccent, width: 2),
+),
+child: Column(
+mainAxisAlignment: MainAxisAlignment.center,
+children: [
+Text(
+"$_speedKmh",
+style: const TextStyle(
+fontSize: 42,
+fontWeight: FontWeight.w900,
+color: Colors.cyanAccent,
+height: 1.0,
+),
+),
+const Text("KM/S", style: TextStyle(fontSize: 10, color: Colors.white70, letterSpacing: 2)),
+],
+),
+),
+Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+mainAxisSize: MainAxisSize.min,
+children: [
+_sideHudItem("VOLTAJ", _voltage, Colors.greenAccent),
+const SizedBox(height: 10),
+_sideHudItem("YÜK", "%$_engineLoad", Colors.white),
+],
+),
+],
+),
+),
+),
+),
+Positioned(
+bottom: 2,
+child: Row(
+mainAxisSize: MainAxisSize.min,
+children: [
+_badgeCircle('assets/tr_flag.png', Colors.redAccent, const Icon(Icons.flag_rounded, color: Colors.redAccent, size: 22)),
+const SizedBox(width: 14),
+ElevatedButton.icon(
+onPressed: _openAppsMenu,
+icon: const Icon(Icons.apps_rounded, color: Colors.cyanAccent),
+label: const Text(
+"MENÜ",
+style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 1.5),
+),
+style: ElevatedButton.styleFrom(
+backgroundColor: Colors.black,
+foregroundColor: Colors.white,
+padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 12),
+shape: RoundedRectangleBorder(
+borderRadius: BorderRadius.circular(30),
+side: const BorderSide(color: Colors.cyanAccent, width: 1.2),
+),
+),
+),
+const SizedBox(width: 14),
+_badgeCircle('assets/bjk_logo.png', Colors.white70, const Text("BJK", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+],
+),
+),
+],
+),
+),
+Expanded(
+flex: 30,
+child: _BlackCard(
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Row(
+mainAxisAlignment: MainAxisAlignment.spaceBetween,
+children: [
+const Row(
+children: [
+Icon(Icons.usb_rounded, color: Colors.cyanAccent, size: 20),
+SizedBox(width: 6),
+Text("MÜZİK (USB / DAHİLİ)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+],
+),
+IconButton(
+icon: const Icon(Icons.refresh, size: 18, color: Colors.white60),
+onPressed: _loadSongs,
+padding: EdgeInsets.zero,
+constraints: const BoxConstraints(),
+)
+],
+),
+const SizedBox(height: 8),
+Container(
+padding: const EdgeInsets.all(8),
+decoration: BoxDecoration(
+color: const Color(0xFF0A0A0A),
+borderRadius: BorderRadius.circular(10),
+border: Border.all(color: Colors.white12),
+),
+child: Column(
+children: [
+Text(
+currentSong?.title ?? "Şarkı Seçilmedi",
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.cyanAccent),
+),
+const SizedBox(height: 4),
+Row(
+mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+children: [
+IconButton(
+icon: const Icon(Icons.skip_previous_rounded),
+onPressed: () => _playSong(_currentIndex - 1),
+),
+IconButton(
+icon: Icon(_isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
+size: 36, color: Colors.cyanAccent),
+onPressed: () => _isPlaying ? _audioPlayer.pause() : _audioPlayer.play(),
+),
+IconButton(
+icon: const Icon(Icons.skip_next_rounded),
+onPressed: () => _playSong(_currentIndex + 1),
+),
+],
+),
+],
+),
+),
+const SizedBox(height: 8),
+Expanded(
+child: _songs.isEmpty
+? const Center(
+child: Text("USB/Hafızada MP3 bulunamadı",
+style: TextStyle(color: Colors.white54, fontSize: 12)))
+: ListView.builder(
+itemCount: _songs.length,
+itemBuilder: (context, index) {
+final song = _songs[index];
+final isSelected = index == _currentIndex;
+return ListTile(
+dense: true,
+contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+selected: isSelected,
+selectedTileColor: Colors.cyanAccent.withValues(alpha: 0.15),
+shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+leading: Icon(
+isSelected ? Icons.equalizer_rounded : Icons.music_note_rounded,
+color: isSelected ? Colors.cyanAccent : Colors.white54,
+size: 18,
+),
+title: Text(
+song.title,
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: TextStyle(
+fontSize: 13,
+color: isSelected ? Colors.cyanAccent : Colors.white,
+fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+),
+),
+onTap: () => _playSong(index),
+);
+},
+),
+),
+],
+),
+),
+),
+],
+),
+),
+);
+}
+Widget badgeCircle(String assetPath, Color borderColor, Widget fallback) {
+return Container(
+width: 44,
+height: 44,
+padding: const EdgeInsets.all(4),
+decoration: BoxDecoration(
+color: Colors.black,
+shape: BoxShape.circle,
+border: Border.all(color: borderColor, width: 1.5),
+),
+child: ClipOval(
+child: Image.asset(
+assetPath,
+fit: BoxFit.cover,
+errorBuilder: (, __, ___) => Center(child: fallback),
+),
+),
+);
+}
+Widget _hudMetric(IconData icon, String label, String value, Color valueColor) {
+return Row(
+mainAxisSize: MainAxisSize.min,
+children: [
+Icon(icon, color: Colors.cyanAccent, size: 16),
+const SizedBox(width: 4),
+Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+mainAxisSize: MainAxisSize.min,
+children: [
+Text(label, style: const TextStyle(fontSize: 8, color: Colors.white54)),
+Text(value, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: valueColor)),
+],
+),
+],
+);
+}
+Widget _sideHudItem(String label, String value, Color color) {
+return Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+mainAxisSize: MainAxisSize.min,
+children: [
+Text(label, style: const TextStyle(fontSize: 9, color: Colors.white54, letterSpacing: 1)),
+Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: color)),
+],
+);
+}
+Widget _infoRow(String label, String value, double progress, Color barColor) {
+return Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Row(
+mainAxisAlignment: MainAxisAlignment.spaceBetween,
+children: [
+Text(label, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+Text(value, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: barColor)),
+],
+),
+const SizedBox(height: 3),
+LinearProgressIndicator(
+value: progress,
+backgroundColor: Colors.white12,
+color: barColor,
+minHeight: 4,
+),
+],
+);
+}
+}
+class _BlackCard extends StatelessWidget {
+final Widget child;
+const _BlackCard({required this.child});
+@override
+Widget build(BuildContext context) {
+return Container(
+padding: const EdgeInsets.all(12),
+decoration: BoxDecoration(
+color: Colors.black,
+borderRadius: BorderRadius.circular(16),
+border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.3), width: 1),
+),
+child: child,
+);
+}
+}
+class AppsDrawerSheet extends StatelessWidget {
+const AppsDrawerSheet({super.key});
+@override
+Widget build(BuildContext context) {
+return Container(
+color: Colors.black,
+height: MediaQuery.of(context).size.height * 0.85,
+child: Column(
+children: [
+const Padding(
+padding: EdgeInsets.all(16),
+child: Text("UYGULAMALAR", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: 2)),
+),
+Expanded(
+child: FutureBuilder<List>(
+future: InstalledApps.getInstalledApps(true, true),
+builder: (context, snapshot) {
+if (!snapshot.hasData) {
+return const Center(child: CircularProgressIndicator(color: Colors.cyanAccent));
+}
+final apps = snapshot.data!;
+return GridView.builder(
+padding: const EdgeInsets.all(16),
+gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+crossAxisCount: 6,
+mainAxisSpacing: 16,
+crossAxisSpacing: 16,
+),
+itemCount: apps.length,
+itemBuilder: (context, index) {
+final app = apps[index];
+return InkWell(
+onTap: () => InstalledApps.startApp(app.packageName),
+child: Column(
+mainAxisAlignment: MainAxisAlignment.center,
+children: [
+if (app.icon != null) Image.memory(app.icon!, width: 44, height: 44),
+const SizedBox(height: 6),
+Text(app.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+],
+),
+);
+},
+);
+},
+),
+),
+],
+),
+);
+}
+}
