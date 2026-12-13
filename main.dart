@@ -116,7 +116,8 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
   }
 
   Future<void> _initPermissionsAndStart() async {
-    await [
+       try {
+         await [
       Permission.audio,
       Permission.storage,
       Permission.bluetoothConnect,
@@ -129,6 +130,7 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
     _reconnectTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!_obdConnected) _autoConnectObd();
     });
+     } catch (e) {}
   }
 
   Future<void> _autoConnectObd() async {
