@@ -1,0 +1,43 @@
+name: Build Carisma APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Depoyu Cek
+        uses: actions/checkout@v4
+
+      - name: Flutter Kur
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+
+      - name: Proje Yapisini Hazirla
+        run: |
+          mkdir -p lib assets
+          if [ -f main.dart ]; then mv main.dart lib/main.dart; fi
+          for f in *.glb *.png *.jpg; do [ -f "$f" ] && mv "$f" assets/; done
+          flutter create --platforms=android --org com.carisma.launcher .
+
+      - name: Android Izinleri ve Launcher Ayari
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/<application/<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"\/>\n    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"\/>\n    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"\/>\n    <uses-permission android:name="android.permission.BLUETOOTH"\/>\n    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"\/>\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"\/>\n    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"\/>\n    <application/' $MANIFEST
+          sed -i 's/android.intent.category.LAUNCHER/android.intent.category.LAUNCHER"\/>\n                <category android:name="android.intent.category.HOME"\/>\n                <category android:name="android.intent.category.DEFAULT/' $MANIFEST
+
+      - name: Paketleri Indir ve APK Derle
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: APK Dosyasini Yayinla
+        uses: actions/upload-artifact@v4
+        with:
+          name: Carisma-Launcher-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
