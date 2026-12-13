@@ -317,7 +317,7 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
       backgroundColor: Colors.black,
       body: Container(
         color: Colors.black,
-Kodu dikkatli kullanın.
+
 padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
 child: Row(
 children: [
