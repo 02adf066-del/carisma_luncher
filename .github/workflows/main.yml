@@ -28,7 +28,8 @@ jobs:
           if [ -f main.dart ]; then mv main.dart lib/main.dart; fi
           for f in *.glb *.png *.jpg; do [ -f "$f" ] && mv "$f" assets/; done
           flutter create --platforms=android --org com.carisma.launcher .
-          python3 -c 'import os,glob; from PIL import Image; im=Image.open("assets/carisma.png").convert("RGBA").resize((192,192)); [im.save(p,"PNG") for p in glob.glob("android/app/src/main/res/mipmap-*/ic_launcher.png")]'
+          ffmpeg -y -i assets/carisma.png -vf scale=192:192 /tmp/icon.png && find android/app/src/main/res/mipmap-* -name "ic_launcher.png" -exec cp /tmp/icon.png {} \;
+                 
                  
                  
       - name: Android Izinleri ve Launcher Ayari
