@@ -379,22 +379,28 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
     );
   }
   
-  Future<void> _loadSongs() async {
-    List<SongModel> songs = await _audioQuery.querySongs(
-      sortType: SongSortType.TITLE,
-      orderType: OrderType.ASC_OR_SMALLER,
-      uriType: UriType.EXTERNAL,
-      ignoreCase: true,
-    );
-    if (mounted) setState(() => _songs = songs);
+    Future<void> _loadSongs() async {
+    try {
+      await InstalledApps.startApp("com.google.android.apps.youtube.music");
+    } catch (_) {
+      try {
+        await InstalledApps.startApp("com.spotify.music");
+      } catch (_) {}
+    }
   }
 
   Future<void> _playSong(int index) async {
-    if (index < 0 || index >= _songs.length) return;
-    setState(() => _currentIndex = index);
-    await _audioPlayer.setAudioSource(AudioSource.uri(Uri.parse(_songs[index].uri!)));
-    await _audioPlayer.play();
+    if (_songs.isEmpty || index < 0 || index >= _songs.length) {
+      await _loadSongs();
+      return;
+    }
+    try {
+      setState(() => _currentIndex = index);
+      await _audioPlayer.setAudioSource(AudioSource.uri(Uri.parse(_songs[index].uri!)));
+      await _audioPlayer.play();
+    } catch (_) {}
   }
+  
 
   void _openAppsMenu() {
     showModalBottomSheet(
@@ -506,7 +512,7 @@ const Text("RPM", style: TextStyle(fontSize: 13, color: Colors.cyanAccent)),
 ),
 _infoRow("Motor Yükü", "%$_engineLoad", (_engineLoad / 100).clamp(0.0, 1.0), Colors.cyanAccent),
 _infoRow("Hararet", "$_coolantTemp °C", (_coolantTemp / 120).clamp(0.0, 1.0),
-_coolantTemp > 100 ? Colors.redAccent : Colors.cyanAccent),
+_coolantTemp > 105 ? Colors.redAccent : Colors.cyanAccent),
 ],
 ),
 ),
