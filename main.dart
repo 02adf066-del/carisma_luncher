@@ -74,7 +74,7 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
   String _buffer = "";
   String _lastCommand = "";
   
-  @int _teamIndex = 0;
+  int _teamIndex = 0;
   final List<Map<String, dynamic>> _teams = [
     {'name': 'Beşiktaş', 'asset': 'assets/bjk_logo.png', 'color': Colors.white},
     {'name': 'Galatasaray', 'asset': 'assets/gs_logi.png', 'color': Colors.amber},
