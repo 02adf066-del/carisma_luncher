@@ -73,8 +73,40 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
   Timer? _reconnectTimer;
   String _buffer = "";
   String _lastCommand = "";
+  
+  @int _teamIndex = 0;
+  final List<Map<String, dynamic>> _teams = [
+    {'name': 'Beşiktaş', 'asset': 'assets/bjk_logo.png', 'color': Colors.white},
+    {'name': 'Galatasaray', 'asset': 'assets/gs_logi.png', 'color': Colors.amber},
+    {'name': 'Fenerbahçe', 'asset': 'assets/fb_logo.png', 'color': Colors.yellowAccent},
+    {'name': 'Trabzonspor', 'asset': 'assets/ts_logo.png', 'color': Colors.lightBlueAccent},
+  ];
 
-  @override
+  void _showTeamSelector() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF14181F),
+        title: const Text('Takım Seç', style: TextStyle(color: Colors.white)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(_teams.length, (i) {
+            return ListTile(
+              leading: Image.asset(_teams[i]['asset'], width: 32, height: 32),
+              title: Text(_teams[i]['name'], style: const TextStyle(color: Colors.white)),
+              trailing: _teamIndex == i
+                  ? const Icon(Icons.check_circle, color: Colors.cyanAccent)
+                  : null,
+              onTap: () {
+                setState(() => _teamIndex = i);
+                Navigator.pop(ctx);
+              },
+            );
+          }),
+        ),
+      ),
+    );
+  }
   void initState() {
     super.initState();
     _initPermissionsAndStart();
@@ -543,7 +575,15 @@ side: const BorderSide(color: Colors.cyanAccent, width: 1.2),
 ),
 ),
 const SizedBox(width: 14),
-_badgeCircle('assets/bjk_logo.png', Colors.white70, const Text("BJK", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+GestureDetector(
+  onTap: _showTeamSelector,
+  child: _badgeCircle(
+    _teams[_teamIndex]['asset'],
+    _teams[_teamIndex]['color'],
+    const Icon(Icons.shield, color: Colors.white),
+  ),
+),
+  
 ],
 ),
 ),
