@@ -447,13 +447,13 @@ flex: 42,
 child: Stack(
 alignment: Alignment.center,
 children: [
-Positioned.fill(
-child: Flutter3DViewer(
-src: 'assets/carisma.glb',
-enableTouch: true,
-progressBarColor: Colors.cyanAccent,
-),
-),
+           Positioned.fill(
+             child: Padding(
+               padding: const EdgeInsets.only(top: 36, bottom: 56),
+               child: Image.asset('assets/carisma.png', fit: BoxFit.contain),
+             ),
+           ),
+  
 Positioned(
 top: 2,
 left: 8,
