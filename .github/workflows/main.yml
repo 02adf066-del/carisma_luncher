@@ -28,7 +28,7 @@ jobs:
           if [ -f main.dart ]; then mv main.dart lib/main.dart; fi
           for f in *.glb *.png *.jpg; do [ -f "$f" ] && mv "$f" assets/; done
           flutter create --platforms=android --org com.carisma.launcher .
-          perl -i -pe 's/(kotlin\.android"\s+version\s+")[^"]+/${1}1.9.24/' android/settings.gradle
+          perl -i -pe "s/ext\.kotlin_version\s*=\s*'[^']+'/ext.kotlin_version = '1.9.24'/" android/build.gradle
       - name: Android Izinleri ve Launcher Ayari
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
