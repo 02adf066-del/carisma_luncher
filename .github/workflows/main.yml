@@ -28,7 +28,7 @@ jobs:
           if [ -f main.dart ]; then mv main.dart lib/main.dart; fi
           for f in *.glb *.png *.jpg; do [ -f "$f" ] && mv "$f" assets/; done
           flutter create --platforms=android --org com.carisma.launcher .
-          python3 -c 'import re,glob; [open(f,"w").write(re.sub(r"(kotlin\.android.\s+version\s+.)[^\"\x27]+", r"\g<1>2.0.21", open(f).read())) for f in glob.glob("android/settings.gradle*")]'
+          python3 -c 'import re,glob; [open(f,"w").write(re.sub(r"(kotlin\.android.\s+version\s+.)[^\"\x27]+", r"\g<1>1.9.24", open(f).read())) for f in glob.glob("android/settings.gradle*")]'
       - name: Android Izinleri ve Launcher Ayari
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
