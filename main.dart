@@ -748,34 +748,31 @@ bottom: 2,
 child: Row(
 mainAxisSize: MainAxisSize.min,
 children: [
-_badgeCircle('assets/tr_flag.png', Colors.redAccent, const Icon(Icons.flag_rounded, color: Colors.redAccent, size: 22)),
-const SizedBox(width: 14),
-ElevatedButton.icon(
-onPressed: _openAppsMenu,
-icon: const Icon(Icons.apps_rounded, color: Colors.cyanAccent),
-label: const Text(
-"MENÜ",
-style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 1.5),
-),
-style: ElevatedButton.styleFrom(
-backgroundColor: Colors.black,
-foregroundColor: Colors.white,
-padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 12),
-shape: RoundedRectangleBorder(
-borderRadius: BorderRadius.circular(30),
-side: const BorderSide(color: Colors.cyanAccent, width: 1.2),
-),
-),
-),
-const SizedBox(width: 14),
-GestureDetector(
-  onTap: _showTeamSelector,
-  child: _badgeCircle(
-    _teams[_teamIndex]['asset'],
-    _teams[_teamIndex]['color'],
-    const Icon(Icons.shield, color: Colors.white),
-  ),
-),
+                    const _WavingFlagWidget(assetPath: 'assets/tr_flag.png'),
+                    const SizedBox(width: 14),
+                    ElevatedButton.icon(
+                      onPressed: _openAppsMenu,
+                      icon: const Icon(Icons.apps_rounded, color: Colors.cyanAccent),
+                      label: const Text(
+                        "MENÜ",
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 1.5),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.black,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(30),
+                          side: const BorderSide(color: Colors.cyanAccent, width: 1.4),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    GestureDetector(
+                      onTap: _showTeamSelector,
+                      child: _SpinningLogoWidget(assetPath: _teams[_teamIndex]['asset']),
+                    ),
+  
   
 ],
 ),
@@ -1029,4 +1026,104 @@ Text(app.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextSt
 ),
 );
 }
+}
+class _WavingFlagWidget extends StatefulWidget {
+  final String assetPath;
+  const _WavingFlagWidget({required this.assetPath});
+
+  @override
+  State<_WavingFlagWidget> createState() => _WavingFlagWidgetState();
+}
+
+class _WavingFlagWidgetState extends State<_WavingFlagWidget> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800))..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, child) {
+        final t = (_ctrl.value - 0.5) * 2.0;
+        final matrix = Matrix4.identity()
+          ..setEntry(3, 2, 0.002)
+          ..rotateY(t * 0.28)
+          ..rotateZ(t * 0.06);
+        return Transform(
+          alignment: Alignment.centerLeft,
+          transform: matrix,
+          child: child,
+        );
+      },
+      child: ClipOval(
+        child: Image.asset(
+          widget.assetPath,
+          width: 48,
+          height: 48,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const Icon(Icons.flag, color: Colors.redAccent, size: 42),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpinningLogoWidget extends StatefulWidget {
+  final String assetPath;
+  const _SpinningLogoWidget({required this.assetPath});
+
+  @override
+  State<_SpinningLogoWidget> createState() => _SpinningLogoWidgetState();
+}
+
+class _SpinningLogoWidgetState extends State<_SpinningLogoWidget> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(seconds: 6))..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, child) {
+        final angle = _ctrl.value * 6.2831853;
+        final matrix = Matrix4.identity()
+          ..setEntry(3, 2, 0.002)
+          ..rotateY(angle);
+        return Transform(
+          alignment: Alignment.center,
+          transform: matrix,
+          child: child,
+        );
+      },
+      child: Image.asset(
+        widget.assetPath,
+        width: 48,
+        height: 48,
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const Icon(Icons.shield, color: Colors.white, size: 42),
+      ),
+    );
+  }
 }
