@@ -658,7 +658,8 @@ onTap: () => _playSong(index),
 ),
 );
 }
-Widget badgeCircle(String assetPath, Color borderColor, Widget fallback) {
+Widget _badgeCircle(String assetPath, Color borderColor, Widget fallback) {
+
 return Container(
 width: 44,
 height: 44,
