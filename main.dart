@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_3d_controller/flutter_3d_controller.dart';
@@ -53,11 +54,14 @@ class CarDashboardScreen extends StatefulWidget {
 }
 
 class _CarDashboardScreenState extends State<CarDashboardScreen> {
-  final OnAudioQuery _audioQuery = OnAudioQuery();
-  final AudioPlayer _audioPlayer = AudioPlayer();
-  List<SongModel> _songs = [];
+    final AudioPlayer _audioPlayer = AudioPlayer();
+  List<File> _songs = [];
   int _currentIndex = -1;
   bool _isPlaying = false;
+  double _stft = 0.0;
+  double _ltft = 0.0;
+  String _rawDtcBuffer = "";
+  
 
   BluetoothConnection? _obdConnection;
   bool _obdConnected = false;
@@ -123,7 +127,7 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
     } catch (e) {}
 
     await Future.delayed(const Duration(milliseconds: 500));
-    // try { _loadSongs(); } catch (e) {}
+    try { _loadSongs(); } catch (e) {}
     
     try { _autoConnectObd(); } catch (e) {}
 
@@ -202,8 +206,15 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
           case 4:
             await _sendObdCommand("ATRV");
             break;
-        }
-        step = (step + 1) % 5;
+          case 5:
+            await _sendObdCommand("0106");
+            break;
+          case 6:
+            await _sendObdCommand("0107");
+            break;
+   }
+   step = (step + 1) % 7;
+        
       });
     } catch (e) {
       if (mounted) {
@@ -266,6 +277,21 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
       final val = int.tryParse(parts[idxLoad + 1], radix: 16);
       if (val != null) setState(() => _engineLoad = (val * 100) ~/ 255);
     }
+    if (response.contains("43") || response.contains("47") || response.contains("NO DATA")) {
+      _rawDtcBuffer = response;
+    }
+
+    int idxStft = parts.indexOf("06");
+    if (idxStft != -1 && idxStft + 1 < parts.length) {
+      final val = int.tryParse(parts[idxStft + 1], radix: 16);
+      if (val != null) setState(() => _stft = ((val - 128) * 100.0) / 128.0);
+    }
+
+    int idxLtft = parts.indexOf("07");
+    if (idxLtft != -1 && idxLtft + 1 < parts.length) {
+      final val = int.tryParse(parts[idxLtft + 1], radix: 16);
+      if (val != null) setState(() => _ltft = ((val - 128) * 100.0) / 128.0);
+    }
   }
 
   Future<void> _selectObdDeviceDialog() async {
@@ -305,8 +331,27 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
       ),
     );
   }
+    List<String> _decodeDtcs(String raw, String modeHeader) {
+    final cleaned = raw.replaceAll(RegExp(r'[^0-9A-Fa-f]'), '').toUpperCase();
+    final List<String> codes = [];
+    int idx = cleaned.indexOf(modeHeader);
+    if (idx == -1) return codes;
+    String data = cleaned.substring(idx + 2);
+    const prefixes = ['P0', 'P1', 'P2', 'P3', 'C0', 'C1', 'C2', 'C3', 'B0', 'B1', 'B2', 'B3', 'U0', 'U1', 'U2', 'U3'];
+    for (int i = 0; i + 4 <= data.length; i += 4) {
+      final chunk = data.substring(i, i + 4);
+      if (chunk == "0000") continue;
+      final firstNibble = int.tryParse(chunk[0], radix: 16);
+      if (firstNibble != null && firstNibble < prefixes.length) {
+        final code = "${prefixes[firstNibble]}${chunk.substring(1)}";
+        if (!codes.contains(code)) codes.add(code);
+      }
+    }
+    return codes;
+  }
+
   Future<void> _showDtcDialog() async {
-    String dtcResult = "Arıza kodu okumak için 'Kodu Oku' butonuna basın.";
+    String dtcResult = "STFT: ${_stft.toStringAsFixed(1)}%  |  LTFT: ${_ltft.toStringAsFixed(1)}%\n\nECU arıza kodlarını okumak için 'Kodu Oku' butonuna basın.";
     if (!_obdConnected || _obdConnection == null) {
       dtcResult = "OBD2 cihazı bağlı değil!";
     }
@@ -319,7 +364,7 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
             borderRadius: BorderRadius.circular(14),
             side: const BorderSide(color: Colors.cyanAccent),
           ),
-          title: const Text("OBD2 Arıza Kodu (DTC)", style: TextStyle(color: Colors.white, fontSize: 16)),
+          title: const Text("ECU Arıza Kodu (P0xxx / P1xxx) & Yakıt", style: TextStyle(color: Colors.white, fontSize: 15)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -340,11 +385,25 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
                     style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent),
                     onPressed: () async {
                       if (_obdConnection != null && _obdConnected) {
-                        setDlgState(() => dtcResult = "ECU taranıyor...");
-                        _obdConnection!.output.add(Uint8List.fromList("03\r".codeUnits));
-                        await _obdConnection!.output.allSent;
+                        setDlgState(() => dtcResult = "Kayıtlı ve bekleyen ECU kodları taranıyor...");
+                        _rawDtcBuffer = "";
+                        await _sendObdCommand("03");
                         await Future.delayed(const Duration(milliseconds: 900));
-                        setDlgState(() => dtcResult = "Tarama tamamlandı.\nKayıtlı arıza kodu bulunamadı veya son yanıt: $_lastCommand");
+                        final stored = _decodeDtcs(_rawDtcBuffer, "43");
+
+                        _rawDtcBuffer = "";
+                        await _sendObdCommand("07");
+                        await Future.delayed(const Duration(milliseconds: 900));
+                        final pending = _decodeDtcs(_rawDtcBuffer, "47");
+
+                        final allCodes = {...stored, ...pending}.toList();
+                        setDlgState(() {
+                          if (allCodes.isEmpty) {
+                            dtcResult = "STFT: ${_stft.toStringAsFixed(1)}%  |  LTFT: ${_ltft.toStringAsFixed(1)}%\n\nTemiz: Kayıtlı veya bekleyen arıza kodu bulunamadı.";
+                          } else {
+                            dtcResult = "STFT: ${_stft.toStringAsFixed(1)}%  |  LTFT: ${_ltft.toStringAsFixed(1)}%\n\nBulunan Arıza Kodları:\n• ${allCodes.join('\n• ')}";
+                          }
+                        });
                       } else {
                         setDlgState(() => dtcResult = "Önce OBD2 cihazını bağlayın.");
                       }
@@ -355,9 +414,8 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
                     style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
                     onPressed: () async {
                       if (_obdConnection != null && _obdConnected) {
-                        _obdConnection!.output.add(Uint8List.fromList("04\r".codeUnits));
-                        await _obdConnection!.output.allSent;
-                        setDlgState(() => dtcResult = "Arıza kodları silme komutu (04) gönderildi!");
+                        await _sendObdCommand("04");
+                        setDlgState(() => dtcResult = "Arıza kodları silme komutu (04) ECU'ya gönderildi!");
                       } else {
                         setDlgState(() => dtcResult = "Önce OBD2 cihazını bağlayın.");
                       }
@@ -378,28 +436,65 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
       ),
     );
   }
-  
-    Future<void> _loadSongs() async {
+
+  Future<void> _loadSongs() async {
+    final List<File> found = [];
+    final List<String> roots = [
+      '/storage/emulated/0/Music',
+      '/storage/emulated/0/Download',
+      '/storage/emulated/0/Podcasts',
+      '/storage/emulated/0/Ringtones',
+      '/storage/emulated/0',
+    ];
     try {
-      await InstalledApps.startApp("com.google.android.apps.youtube.music");
-    } catch (_) {
+      final storageDir = Directory('/storage');
+      if (await storageDir.exists()) {
+        await for (final entity in storageDir.list()) {
+          if (entity is Directory && !entity.path.contains('emulated') && !entity.path.contains('self')) {
+            roots.add(entity.path);
+          }
+        }
+      }
+    } catch (_) {}
+
+    for (final path in roots) {
       try {
-        await InstalledApps.startApp("com.spotify.music");
+        final dir = Directory(path);
+        if (!await dir.exists()) continue;
+        await for (final entity in dir.list(recursive: path != '/storage/emulated/0', followLinks: false)) {
+          if (entity is File) {
+            final lower = entity.path.toLowerCase();
+            if (lower.endsWith('.mp3') || lower.endsWith('.m4a') || lower.endsWith('.wav') || lower.endsWith('.flac')) {
+              if (!found.any((f) => f.path == entity.path)) {
+                found.add(entity);
+              }
+            }
+          }
+        }
       } catch (_) {}
+    }
+
+    found.sort((a, b) => a.path.split('/').last.compareTo(b.path.split('/').last));
+    if (mounted) {
+      setState(() => _songs = found);
     }
   }
 
   Future<void> _playSong(int index) async {
-    if (_songs.isEmpty || index < 0 || index >= _songs.length) {
+    if (_songs.isEmpty) {
       await _loadSongs();
-      return;
+      if (_songs.isEmpty) return;
+      index = 0;
     }
+    if (index < 0) index = _songs.length - 1;
+    if (index >= _songs.length) index = 0;
     try {
       setState(() => _currentIndex = index);
-      await _audioPlayer.setAudioSource(AudioSource.uri(Uri.parse(_songs[index].uri!)));
+      await _audioPlayer.setFilePath(_songs[index].path);
       await _audioPlayer.play();
     } catch (_) {}
   }
+  
   
 
   void _openAppsMenu() {
@@ -513,6 +608,7 @@ const Text("RPM", style: TextStyle(fontSize: 13, color: Colors.cyanAccent)),
 _infoRow("Motor Yükü", "%$_engineLoad", (_engineLoad / 100).clamp(0.0, 1.0), Colors.cyanAccent),
 _infoRow("Hararet", "$_coolantTemp °C", (_coolantTemp / 120).clamp(0.0, 1.0),
 _coolantTemp > 105 ? Colors.redAccent : Colors.cyanAccent),
+Text("STFT: ${_stft.toStringAsFixed(1)}%   |   LTFT: ${_ltft.toStringAsFixed(1)}%", style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w600)),
 ],
 ),
 ),
@@ -576,7 +672,7 @@ child: _hudMetric(Icons.speed_rounded, "HIZ", "$_speedKmh km/s", Colors.cyanAcce
 ),
 ),
 _hudMetric(Icons.thermostat_rounded, "HARARET", "$_coolantTemp °C",
-_coolantTemp > 100 ? Colors.redAccent : Colors.white),
+_coolantTemp > 105 ? Colors.redAccent : Colors.white),
 _hudMetric(Icons.battery_charging_full_rounded, "VOLTAJ", _voltage, Colors.greenAccent),
 ],
 ),
@@ -606,7 +702,7 @@ children: [
 _sideHudItem("DEVİR", "$_rpm RPM", Colors.cyanAccent),
 const SizedBox(height: 10),
 _sideHudItem("HARARET", "$_coolantTemp °C",
-_coolantTemp > 100 ? Colors.redAccent : Colors.white),
+_coolantTemp > 105 ? Colors.redAccent : Colors.white),
 ],
 ),
 Container(
@@ -722,7 +818,8 @@ border: Border.all(color: Colors.white12),
 child: Column(
 children: [
 Text(
-currentSong?.title ?? "Şarkı Seçilmedi",
+currentSong != null ? currentSong.path.split('/').last : "Şarkı Seçilmedi",
+
 maxLines: 1,
 overflow: TextOverflow.ellipsis,
 style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.cyanAccent),
@@ -772,7 +869,8 @@ color: isSelected ? Colors.cyanAccent : Colors.white54,
 size: 18,
 ),
 title: Text(
-song.title,
+song.path.split('/').last,
+
 maxLines: 1,
 overflow: TextOverflow.ellipsis,
 style: TextStyle(
