@@ -123,7 +123,8 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
     } catch (e) {}
 
     await Future.delayed(const Duration(milliseconds: 500));
-    try { _loadSongs(); } catch (e) {}
+    // try { _loadSongs(); } catch (e) {}
+    
     try { _autoConnectObd(); } catch (e) {}
 
     _reconnectTimer = Timer.periodic(const Duration(seconds: 5), (_) {
