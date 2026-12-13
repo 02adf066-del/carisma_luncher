@@ -28,7 +28,8 @@ jobs:
           if [ -f main.dart ]; then mv main.dart lib/main.dart; fi
           for f in *.glb *.png *.jpg; do [ -f "$f" ] && mv "$f" assets/; done
           flutter create --platforms=android --org com.carisma.launcher .
-          
+          if [ -f assets/carisma.png ]; then find android/app/src/main/res/mipmap-* -name "ic_launcher.png" -exec cp assets/carisma.png {} \;; fi
+                 
       - name: Android Izinleri ve Launcher Ayari
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
