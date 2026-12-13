@@ -11,7 +11,11 @@ jobs:
     steps:
       - name: Depoyu Cek
         uses: actions/checkout@v4
-
+      - name: Java 17 Kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
       - name: Flutter Kur
         uses: subosito/flutter-action@v2
         with:
