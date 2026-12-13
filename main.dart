@@ -305,7 +305,80 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
       ),
     );
   }
-
+  Future<void> _showDtcDialog() async {
+    String dtcResult = "Arıza kodu okumak için 'Kodu Oku' butonuna basın.";
+    if (!_obdConnected || _obdConnection == null) {
+      dtcResult = "OBD2 cihazı bağlı değil!";
+    }
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: const Color(0xFF14181F),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Colors.cyanAccent),
+          ),
+          title: const Text("OBD2 Arıza Kodu (DTC)", style: TextStyle(color: Colors.white, fontSize: 16)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.black,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(dtcResult, style: const TextStyle(color: Colors.cyanAccent, fontSize: 13)),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent),
+                    onPressed: () async {
+                      if (_obdConnection != null && _obdConnected) {
+                        setDlgState(() => dtcResult = "ECU taranıyor...");
+                        _obdConnection!.output.add(Uint8List.fromList("03\r".codeUnits));
+                        await _obdConnection!.output.allSent;
+                        await Future.delayed(const Duration(milliseconds: 900));
+                        setDlgState(() => dtcResult = "Tarama tamamlandı.\nKayıtlı arıza kodu bulunamadı veya son yanıt: $_lastCommand");
+                      } else {
+                        setDlgState(() => dtcResult = "Önce OBD2 cihazını bağlayın.");
+                      }
+                    },
+                    child: const Text("Kodu Oku", style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+                  ),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+                    onPressed: () async {
+                      if (_obdConnection != null && _obdConnected) {
+                        _obdConnection!.output.add(Uint8List.fromList("04\r".codeUnits));
+                        await _obdConnection!.output.allSent;
+                        setDlgState(() => dtcResult = "Arıza kodları silme komutu (04) gönderildi!");
+                      } else {
+                        setDlgState(() => dtcResult = "Önce OBD2 cihazını bağlayın.");
+                      }
+                    },
+                    child: const Text("Kodu Sil", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text("Kapat", style: TextStyle(color: Colors.white70)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+  
   Future<void> _loadSongs() async {
     List<SongModel> songs = await _audioQuery.querySongs(
       sortType: SongSortType.TITLE,
@@ -387,7 +460,7 @@ Expanded(
 flex: 5,
 child: _BlackCard(
 child: InkWell(
-onTap: _selectObdDeviceDialog,
+onTap: _showDtcDialog,
 child: Column(
 crossAxisAlignment: CrossAxisAlignment.start,
 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -447,12 +520,28 @@ flex: 42,
 child: Stack(
 alignment: Alignment.center,
 children: [
-           Positioned.fill(
+            Positioned.fill(
              child: Padding(
-               padding: const EdgeInsets.only(top: 36, bottom: 56),
-               child: Image.asset('assets/carisma.png', fit: BoxFit.contain),
+               padding: const EdgeInsets.only(top: 34, bottom: 54),
+               child: Column(
+                 mainAxisAlignment: MainAxisAlignment.center,
+                 children: [
+                   Expanded(child: Image.asset('assets/carisma.png', fit: BoxFit.contain)),
+                   const SizedBox(height: 2),
+                   const Text(
+                     "MITSUBISHI CARISMA",
+                     style: TextStyle(
+                       color: Colors.cyanAccent,
+                       fontSize: 13,
+                       fontWeight: FontWeight.w800,
+                       letterSpacing: 3.5,
+                     ),
+                   ),
+                 ],
+               ),
              ),
            ),
+  
   
 Positioned(
 top: 2,
