@@ -114,24 +114,23 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
       if (mounted) setState(() => _isPlaying = state.playing);
     });
   }
-
   Future<void> _initPermissionsAndStart() async {
-       try {
-         await [
-      Permission.audio,
-      Permission.storage,
-      Permission.bluetoothConnect,
-      Permission.bluetoothScan,
-    ].request();
+    try {
+      await Permission.audio.request();
+      await Permission.storage.request();
+      await Permission.bluetoothConnect.request();
+      await Permission.bluetoothScan.request();
+    } catch (e) {}
 
-    _loadSongs();
-    _autoConnectObd();
+    await Future.delayed(const Duration(milliseconds: 500));
+    try { _loadSongs(); } catch (e) {}
+    try { _autoConnectObd(); } catch (e) {}
 
-    _reconnectTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (!_obdConnected) _autoConnectObd();
     });
-     } catch (e) {}
   }
+  
 
   Future<void> _autoConnectObd() async {
     try {
