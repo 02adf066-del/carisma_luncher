@@ -10,7 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_3d_controller: ^2.1.0
-  flutter_bluetooth_serial: ^0.4.0
+  flutter_bluetooth_serial_plus: ^0.5.7
   shared_preferences: ^2.2.2
   just_audio: ^0.9.36
   on_audio_query: ^2.9.0
