@@ -9,7 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_3d_controller: ^2.2.0
+  flutter_3d_controller: ^2.1.0
   flutter_bluetooth_serial: ^0.4.0
   shared_preferences: ^2.2.2
   just_audio: ^0.9.36
