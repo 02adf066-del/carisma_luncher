@@ -672,7 +672,7 @@ child: ClipOval(
 child: Image.asset(
 assetPath,
 fit: BoxFit.cover,
-errorBuilder: (, __, ___) => Center(child: fallback),
+errorBuilder: (_, __, ___) => Center(child: fallback),
 ),
 ),
 );
