@@ -1,0 +1,23 @@
+name: carisma_launcher
+description: Mitsubishi Carisma Android Multimedia Launcher
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_3d_controller: ^2.2.0
+  flutter_bluetooth_serial: ^0.4.0
+  shared_preferences: ^2.2.2
+  just_audio: ^0.9.36
+  on_audio_query: ^2.9.0
+  permission_handler: ^11.3.0
+  installed_apps: ^1.5.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/
