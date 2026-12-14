@@ -76,12 +76,24 @@ class _CarDashboardScreenState extends State<CarDashboardScreen>
   int _textColorIdx = 0;
   int _teamIdx = 0;
 
+  String _carState = "closed";
+  int _carColorIdx = 0;
+  late AnimationController _carAnim;
   late AnimationController _waveCtrl;
   late Animation<double> _waveAnim;
-  String _carState = "closed";
-  late AnimationController _carAnim;
+
   static const Color _accentColor = Color(0xFF66D9FF);
   static const Color _softLineColor = Color(0xFF335566);
+
+  static const List<Color> _carColors = [
+    Colors.transparent,
+    Colors.white,
+    Colors.black,
+    Colors.red,
+    Colors.blue,
+    Colors.green,
+    Colors.amber,
+  ];
 
   final List<Map<String, dynamic>> _teams = [
     {'name': 'Beşiktaş', 'asset': 'assets/bjk_logo.png'},
@@ -89,66 +101,67 @@ class _CarDashboardScreenState extends State<CarDashboardScreen>
     {'name': 'Fenerbahçe', 'asset': 'assets/fb_logo.png'},
     {'name': 'Trabzonspor', 'asset': 'assets/ts_logo.png'},
   ];
-
   @override
-  void initState() {
-    super.initState();
-    _loadPrefs();
-    _updateClock();
-    _clockTimer =
-        Timer.periodic(const Duration(seconds: 1), (_) => _updateClock());
-    _startServices();
-    _audioSub = _audio.playerStateStream.listen((st) {
-      if (mounted) setState(() => _isPlaying = st.playing);
-      if (st.processingState == ProcessingState.completed && _tracks.isNotEmpty) {
-        _playTrack(_trackIndex + 1);
-      }
-    });
-    _posSub = _audio.positionStream.listen((pos) {
-      if (mounted) setState(() => _position = pos);
-    });
-    _durSub = _audio.durationStream.listen((dur) {
-      if (mounted) setState(() => _duration = dur ?? Duration.zero);
-    });
+void initState() {
+  super.initState();
+  _loadPrefs();
+  _updateClock();
+  _clockTimer =
+      Timer.periodic(const Duration(seconds: 1), (_) => _updateClock());
+  _startServices();
+  _audioSub = _audio.playerStateStream.listen((st) {
+    if (mounted) setState(() => _isPlaying = st.playing);
+    if (st.processingState == ProcessingState.completed && _tracks.isNotEmpty) {
+      _playTrack(_trackIndex + 1);
+    }
+  });
+  _posSub = _audio.positionStream.listen((pos) {
+    if (mounted) setState(() => _position = pos);
+  });
+  _durSub = _audio.durationStream.listen((dur) {
+    if (mounted) setState(() => _duration = dur ?? Duration.zero);
+  });
 
-    _waveCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    )..repeat(reverse: true);
-    _waveAnim = CurvedAnimation(parent: _waveCtrl, curve: Curves.easeInOut);
-    _carAnim = AnimationController(
+  _waveCtrl = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 2),
-    )..repeat();
-  }
+  )..repeat(reverse: true);
+  _waveAnim = CurvedAnimation(parent: _waveCtrl, curve: Curves.easeInOut);
 
-  @override
-  void dispose() {
-    _pollTimer?.cancel();
-    _reconnTimer?.cancel();
-    _clockTimer?.cancel();
-    _audioSub?.cancel();
-    _posSub?.cancel();
-    _durSub?.cancel();
-    _obdSub?.cancel();
-    _waveCtrl.dispose();
-    _carAnim.dispose();
-    _audio.dispose();
-    _obd?.close().catchError((_) {});
-    super.dispose();
-  }
+  _carAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 2),
+  )..repeat();
+}
 
-  Future<void> _loadPrefs() async {
-    final sp = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      _customText = sp.getString('custom_text') ?? "MITSUBISHI CARISMA";
-      _textStyleIdx = sp.getInt('text_style_idx') ?? 0;
-      _textColorIdx = sp.getInt('text_color_idx') ?? 0;
-      _teamIdx = (sp.getInt('team_idx') ?? 0) % _teams.length;
-    });
-  }
-  
+@override
+void dispose() {
+  _pollTimer?.cancel();
+  _reconnTimer?.cancel();
+  _clockTimer?.cancel();
+  _audioSub?.cancel();
+  _posSub?.cancel();
+  _durSub?.cancel();
+  _obdSub?.cancel();
+  _waveCtrl.dispose();
+  _carAnim.dispose();
+  _audio.dispose();
+  _obd?.close().catchError((_) {});
+  super.dispose();
+}
+
+Future<void> _loadPrefs() async {
+  final sp = await SharedPreferences.getInstance();
+  if (!mounted) return;
+  setState(() {
+    _customText = sp.getString('custom_text') ?? "MITSUBISHI CARISMA";
+    _textStyleIdx = sp.getInt('text_style_idx') ?? 0;
+    _textColorIdx = sp.getInt('text_color_idx') ?? 0;
+    _teamIdx = (sp.getInt('team_idx') ?? 0) % _teams.length;
+    _carColorIdx = (sp.getInt('car_color_idx') ?? 0) % _carColors.length;
+  });
+}
+
 void _updateClock() {
   final now = DateTime.now();
   const months = [
@@ -169,8 +182,7 @@ void _updateClock() {
     });
   }
 }
-
-Future<void> _startServices() async {
+  Future<void> _startServices() async {
   final perms = <Permission>[
     Permission.audio,
     Permission.bluetoothConnect,
@@ -314,8 +326,7 @@ Future<void> _readDtcs() async {
     _dtcReading = false;
   }
 }
-
-void _handleIncoming(Uint8List data) {
+  void _handleIncoming(Uint8List data) {
   _buf += utf8.decode(data, allowMalformed: true);
   if (_buf.contains('>')) {
     final clean = _buf.replaceAll(RegExp(r'[>\r\n]'), ' ').trim();
@@ -368,7 +379,7 @@ void _decodeObd(String txt) {
   final lt = pid("07");
   if (lt != null) _pLtft = ((lt - 128) * 100.0) / 128.0;
 }
-  
+
 void _decodeDtcs(String raw) {
   final hex = raw.split(RegExp(r'\s+')).where((x) => x.length == 2).toList();
   final res = <String>[];
@@ -412,8 +423,7 @@ Future<void> _playTrack(int idx) async {
   await _audio.setFilePath(_tracks[_trackIndex].path);
   await _audio.play();
 }
-
-TextStyle _getCustomTextStyle() {
+  TextStyle _getCustomTextStyle() {
   const colors = [
     Color(0xFF66D9FF),
     Colors.white,
@@ -451,20 +461,7 @@ TextStyle _getCustomTextStyle() {
           color: c);
   }
 }
-String _carAsset(String state) {
-  switch (state) {
-    case "door":
-      return 'assets/carisma_door.png';
-    case "door2":
-      return 'assets/carisma_door2.png';
-    case "hood":
-      return 'assets/carisma_hood.png';
-    case "trunk":
-      return 'assets/carisma_trunk.png';
-    default:
-      return 'assets/carisma.png';
-  }
-}
+
 void _editCustomText() {
   final ctrl = TextEditingController(text: _customText);
   showDialog(
@@ -539,8 +536,47 @@ Widget _presetChip(String label, TextEditingController ctrl,
     },
   );
 }
-  
-Widget _bmwGaugePanel() {
+
+String _carAsset(String state) {
+  switch (state) {
+    case "door":
+      return 'assets/carisma_door.png';
+    case "door2":
+      return 'assets/carisma_door2.png';
+    case "hood":
+      return 'assets/carisma_hood.png';
+    case "trunk":
+      return 'assets/carisma_trunk.png';
+    default:
+      return 'assets/carisma.png';
+  }
+}
+
+void _changeCarColor() async {
+  setState(() => _carColorIdx = (_carColorIdx + 1) % _carColors.length);
+  final sp = await SharedPreferences.getInstance();
+  await sp.setInt('car_color_idx', _carColorIdx);
+}
+
+String _carColorName(int idx) {
+  switch (idx) {
+    case 1:
+      return "Beyaz";
+    case 2:
+      return "Siyah";
+    case 3:
+      return "Kırmızı";
+    case 4:
+      return "Mavi";
+    case 5:
+      return "Yeşil";
+    case 6:
+      return "Sarı";
+    default:
+      return "Orijinal";
+  }
+}
+  Widget _bmwGaugePanel() {
   return LayoutBuilder(
     builder: (context, constraints) {
       return Stack(
@@ -555,133 +591,148 @@ Widget _bmwGaugePanel() {
               ),
             ),
           ),
+          // Sol: Hız
           Positioned(
-            left: 16,
+            left: 0,
             top: 0,
             bottom: 0,
-            width: constraints.maxWidth * 0.25,
+            width: constraints.maxWidth * 0.32,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text("$_speed",
                     style: const TextStyle(
-                        fontSize: 54,
+                        fontSize: 64,
                         fontWeight: FontWeight.w900,
                         color: Colors.white,
                         height: 1.0)),
                 const Text("km/h",
                     style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 16,
                         fontWeight: FontWeight.bold,
                         color: _accentColor)),
-                const SizedBox(height: 12),
-                Container(height: 2, width: 70, color: _softLineColor),
+                const SizedBox(height: 14),
+                Container(height: 2, width: 100, color: _softLineColor),
                 const SizedBox(height: 10),
                 Text("Hararet: $_temp°C",
                     style: const TextStyle(
-                        fontSize: 11, color: Colors.white70)),
+                        fontSize: 12, color: Colors.white70)),
                 Text("Yük: %$_load",
                     style: const TextStyle(
-                        fontSize: 11, color: Colors.white70)),
+                        fontSize: 12, color: Colors.white70)),
               ],
             ),
           ),
+          // Sağ: RPM
           Positioned(
-            right: 16,
+            right: 0,
             top: 0,
             bottom: 0,
-            width: constraints.maxWidth * 0.25,
+            width: constraints.maxWidth * 0.32,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text("${(_rpm / 1000).toStringAsFixed(1)}",
                     style: const TextStyle(
-                        fontSize: 54,
+                        fontSize: 64,
                         fontWeight: FontWeight.w900,
                         color: Colors.white,
                         height: 1.0)),
                 const Text("x1000/min",
                     style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 16,
                         fontWeight: FontWeight.bold,
                         color: _accentColor)),
-                const SizedBox(height: 12),
-                Container(height: 2, width: 70, color: _softLineColor),
+                const SizedBox(height: 14),
+                Container(height: 2, width: 100, color: _softLineColor),
                 const SizedBox(height: 10),
                 Text("$_volt • STFT ${_stft.toStringAsFixed(0)}%",
                     style: const TextStyle(
-                        fontSize: 11, color: Colors.white70)),
+                        fontSize: 12, color: Colors.white70)),
               ],
             ),
           ),
           Positioned.fill(
-            child: Column(
-              children: [
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      _obdOk ? Icons.link : Icons.link_off,
-                      size: 14,
-                      color: _obdOk
-                          ? Colors.greenAccent
-                          : (_connecting
-                              ? Colors.amberAccent
-                              : Colors.redAccent),
+  child: Column(
+    children: [
+      const SizedBox(height: 8),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            _obdOk ? Icons.link : Icons.link_off,
+            size: 14,
+            color: _obdOk
+                ? Colors.greenAccent
+                : (_connecting
+                    ? Colors.amberAccent
+                    : Colors.redAccent),
+          ),
+          const SizedBox(width: 6),
+          Text(_clock,
+              style: const TextStyle(
+                  fontSize: 34,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                  height: 1.0)),
+        ],
+      ),
+      Text(_date,
+          style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: _accentColor)),
+      const SizedBox(height: 4),
+      GestureDetector(
+        onTap: _editCustomText,
+        child: Text(_customText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _getCustomTextStyle()),
+      ),
+      Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              GestureDetector(
+                onTap: () {
+                  setState(() {
+                    const states = ["closed", "door", "door2", "hood", "trunk"];
+                    final idx = states.indexOf(_carState);
+                    _carState = states[(idx + 1) % states.length];
+                  });
+                },
+                onDoubleTap: () {
+                  setState(() => _carState = "closed");
+                },
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 400),
+                  child: ColorFiltered(
+                    colorFilter: ColorFilter.mode(
+                      _carColors[_carColorIdx],
+                      _carColorIdx == 0
+                          ? BlendMode.dst
+                          : BlendMode.color,
                     ),
-                    const SizedBox(width: 6),
-                    Text(_clock,
-                        style: const TextStyle(
-                            fontSize: 34,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                            height: 1.0)),
-                  ],
+                    child: Image.asset(
+                      _carAsset(_carState),
+                      key: ValueKey(_carState),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(
+                          Icons.directions_car,
+                          size: 80,
+                          color: _accentColor),
+                    ),
+                  ),
                 ),
-                Text(_date,
-                    style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: _accentColor)),
-                const SizedBox(height: 4),
-                GestureDetector(
-                  onTap: _editCustomText,
-                  child: Text(_customText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _getCustomTextStyle()),
-                ),
-                Expanded(
-  child: Padding(
-    padding: const EdgeInsets.symmetric(vertical: 2),
-    child: GestureDetector(
-      onTap: () {
-        setState(() {
-          const states = ["closed", "door", "door2", "hood", "trunk"];
-          final idx = states.indexOf(_carState);
-          _carState = states[(idx + 1) % states.length];
-        });
-      },
-      onDoubleTap: () {
-        setState(() => _carState = "closed");
-      },
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 400),
-        child: Image.asset(
-          _carAsset(_carState),
-          key: ValueKey(_carState),
-          fit: BoxFit.contain,
-          errorBuilder: (_, __, ___) => const Icon(
-              Icons.directions_car,
-              size: 80,
-              color: _accentColor),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  ),
-),
-                GestureDetector(
+                      GestureDetector(
                   onTap: _showSongsModal,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -798,6 +849,51 @@ Widget _bmwGaugePanel() {
                                   ? Colors.white54
                                   : Colors.redAccent),
                           onPressed: _showDtcModal),
+                      // Renk Butonu
+                      GestureDetector(
+                        onTap: _changeCarColor,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _carColorIdx == 0
+                                ? Colors.white12
+                                : _carColors[_carColorIdx],
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                                color: Colors.white54, width: 1),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.palette,
+                                size: 16,
+                                color: _carColorIdx == 0 ||
+                                        _carColorIdx == 2 ||
+                                        _carColorIdx == 4
+                                    ? Colors.white
+                                    : Colors.black,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                _carColorIdx == 0
+                                    ? "Renk"
+                                    : _carColorName(_carColorIdx),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: _carColorIdx == 0 ||
+                                          _carColorIdx == 2 ||
+                                          _carColorIdx == 4
+                                      ? Colors.white
+                                      : Colors.black,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                       ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF1F3A3E),
@@ -848,9 +944,8 @@ Widget _bmwGaugePanel() {
       );
     },
   );
-}
-  
-  void _showSongsModal() {
+  }
+    void _showSongsModal() {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.black,
@@ -968,7 +1063,6 @@ Widget _bmwGaugePanel() {
     );
   }
 }
-
 class _CapsulePainter extends CustomPainter {
   final double speedRatio;
   final double rpmRatio;
@@ -984,7 +1078,7 @@ class _CapsulePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // --- ARKA PLAN DEVRE ÇİZGİLERİ ---
+    // Arka plan devre çizgileri
     final circuitPaint = Paint()
       ..color = accentColor.withValues(alpha: 0.12)
       ..strokeWidth = 1.0
@@ -1001,13 +1095,145 @@ class _CapsulePainter extends CustomPainter {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height * 0.92), circuitPaint);
     }
 
+    // ================= SOL HİLAL (HIZ) =================
+    final leftCenter = Offset(size.width * 0.16, size.height * 0.44);
+    final leftRadius = size.height * 0.38;
+    final leftRect = Rect.fromCircle(center: leftCenter, radius: leftRadius);
+
+    final leftArcPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6
+      ..color = Colors.white70
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(leftRect, math.pi * 0.5, math.pi * 1.2, false, leftArcPaint);
+
+    final leftGlowPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 16
+      ..color = accentColor.withValues(alpha: 0.2)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16);
+    canvas.drawArc(leftRect, math.pi * 0.5, math.pi * 1.2, false, leftGlowPaint);
+
+    final leftInnerPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = accentColor.withValues(alpha: 0.5);
+    canvas.drawArc(leftRect.deflate(10), math.pi * 0.5, math.pi * 1.2, false,
+        leftInnerPaint);
+
+    final tickPaint = Paint()
+      ..color = accentColor.withValues(alpha: 0.5)
+      ..strokeWidth = 2;
+    for (int i = 0; i <= 8; i++) {
+      final angle = math.pi * 0.5 + math.pi * 1.2 * (i / 8);
+      final inner = Offset(
+        leftCenter.dx + (leftRadius - 4) * math.cos(angle),
+        leftCenter.dy + (leftRadius - 4) * math.sin(angle),
+      );
+      final outer = Offset(
+        leftCenter.dx + (leftRadius + 8) * math.cos(angle),
+        leftCenter.dy + (leftRadius + 8) * math.sin(angle),
+      );
+      canvas.drawLine(inner, outer, tickPaint);
+    }
+
+    if (speedRatio > 0.01) {
+      final speedColor = Color.lerp(
+        const Color(0xFF66D9FF),
+        const Color(0xFF00E5FF),
+        speedRatio,
+      )!;
+      final fillPaint = Paint()
+        ..color = speedColor.withValues(alpha: 0.15 + 0.35 * speedRatio)
+        ..style = PaintingStyle.fill;
+      canvas.drawArc(
+          leftRect.deflate(4),
+          math.pi * 0.5,
+          math.pi * 1.2 * speedRatio,
+          true,
+          fillPaint);
+
+      final activeArcPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6 + 4 * speedRatio
+        ..color = speedColor.withValues(alpha: 0.7 + 0.3 * speedRatio)
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2 + 4 * speedRatio);
+      canvas.drawArc(
+          leftRect, math.pi * 0.5, math.pi * 1.2 * speedRatio, false, activeArcPaint);
+    }
+
+    // ================= SAĞ HİLAL (RPM) =================
+    final rightCenter = Offset(size.width * 0.84, size.height * 0.44);
+    final rightRadius = size.height * 0.38;
+    final rightRect = Rect.fromCircle(center: rightCenter, radius: rightRadius);
+
+    final rightArcPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6
+      ..color = Colors.white70
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(rightRect, math.pi * 0.3, math.pi * 1.2, false, rightArcPaint);
+
+    final rightGlowPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 16
+      ..color = accentColor.withValues(alpha: 0.2)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16);
+    canvas.drawArc(rightRect, math.pi * 0.3, math.pi * 1.2, false, rightGlowPaint);
+
+    final rightInnerPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = accentColor.withValues(alpha: 0.5);
+    canvas.drawArc(rightRect.deflate(10), math.pi * 0.3, math.pi * 1.2, false,
+        rightInnerPaint);
+
+    for (int i = 0; i <= 8; i++) {
+      final angle = math.pi * 0.3 - math.pi * 1.2 * (i / 8);
+      final inner = Offset(
+        rightCenter.dx + (rightRadius - 4) * math.cos(angle),
+        rightCenter.dy + (rightRadius - 4) * math.sin(angle),
+      );
+      final outer = Offset(
+        rightCenter.dx + (rightRadius + 8) * math.cos(angle),
+        rightCenter.dy + (rightRadius + 8) * math.sin(angle),
+      );
+      canvas.drawLine(inner, outer, tickPaint);
+    }
+
+    if (rpmRatio > 0.01) {
+      final rpmColor = rpmRatio < 0.85
+          ? Color.lerp(const Color(0xFF66D9FF), const Color(0xFF00E5FF),
+              rpmRatio / 0.85)!
+          : Color.lerp(const Color(0xFFFF6B6B), const Color(0xFFFF1744),
+              (rpmRatio - 0.85) / 0.15)!;
+      final fillPaint = Paint()
+        ..color = rpmColor.withValues(alpha: 0.15 + 0.35 * rpmRatio)
+        ..style = PaintingStyle.fill;
+      canvas.drawArc(
+          rightRect.deflate(4),
+          math.pi * 0.3,
+          -math.pi * 1.2 * rpmRatio,
+          true,
+          fillPaint);
+
+      final activeArcPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6 + 4 * rpmRatio
+        ..color = rpmColor.withValues(alpha: 0.7 + 0.3 * rpmRatio)
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2 + 4 * rpmRatio);
+      canvas.drawArc(
+          rightRect, math.pi * 0.3, -math.pi * 1.2 * rpmRatio, false, activeArcPaint);
+    }
+
+    // Köşe noktaları
     final corners = [
       Offset(size.width * 0.04, size.height * 0.15),
       Offset(size.width * 0.04, size.height * 0.78),
       Offset(size.width * 0.96, size.height * 0.15),
       Offset(size.width * 0.96, size.height * 0.78),
-      Offset(size.width * 0.18, size.height * 0.06),
-      Offset(size.width * 0.82, size.height * 0.06),
     ];
     for (final c in corners) {
       canvas.drawCircle(c, 2.5, dotPaint);
@@ -1020,100 +1246,9 @@ class _CapsulePainter extends CustomPainter {
           ..strokeWidth = 1,
       );
     }
-
-    // --- KAPSÜL ÇERÇEVE ---
-    final borderPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..color = Colors.white54;
-
-    final glowPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 14
-      ..color = accentColor.withValues(alpha: 0.18)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16);
-
-    final rect = Rect.fromLTWH(size.width * 0.015, size.height * 0.06,
-        size.width * 0.97, size.height * 0.74);
-    final rrect =
-        RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2));
-
-    canvas.drawRRect(rrect, glowPaint);
-    canvas.drawRRect(rrect, borderPaint);
-
-    // --- HIZ DERİNLİK EFEKTİ (Sol) ---
-    if (speedRatio > 0.01) {
-      final speedColor = Color.lerp(
-        const Color(0xFF66D9FF),
-        const Color(0xFF00E5FF),
-        speedRatio,
-      )!;
-      final arcRect = Rect.fromLTWH(
-        rect.left + rect.height * 0.05,
-        rect.top + rect.height * 0.05,
-        rect.height * 0.95,
-        rect.height * 0.95,
-      );
-      final fillPaint = Paint()
-        ..color = speedColor.withValues(alpha: 0.08 + 0.3 * speedRatio)
-        ..style = PaintingStyle.fill;
-      canvas.drawArc(
-          arcRect, math.pi * 0.45, math.pi * 1.2 * speedRatio, true, fillPaint);
-      final arcPaint = Paint()
-        ..color = speedColor.withValues(alpha: 0.5 + 0.5 * speedRatio)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 4 + 5 * speedRatio
-        ..strokeCap = StrokeCap.round
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 3 + 7 * speedRatio);
-      canvas.drawArc(arcRect, math.pi * 0.45, math.pi * 1.2 * speedRatio, false,
-          arcPaint);
-    }
-
-    // --- RPM DERİNLİK EFEKTİ (Sağ) ---
-    if (rpmRatio > 0.01) {
-      final rpmColor = rpmRatio < 0.85
-          ? Color.lerp(const Color(0xFF66D9FF), const Color(0xFF00E5FF),
-              rpmRatio / 0.85)!
-          : Color.lerp(const Color(0xFFFF6B6B), const Color(0xFFFF1744),
-              (rpmRatio - 0.85) / 0.15)!;
-      final arcRect = Rect.fromLTWH(
-        rect.right - rect.height * 0.95,
-        rect.top + rect.height * 0.05,
-        rect.height * 0.95,
-        rect.height * 0.95,
-      );
-      final fillPaint = Paint()
-        ..color = rpmColor.withValues(alpha: 0.08 + 0.3 * rpmRatio)
-        ..style = PaintingStyle.fill;
-      canvas.drawArc(
-          arcRect, math.pi * 0.55, -math.pi * 1.2 * rpmRatio, true, fillPaint);
-      final arcPaint = Paint()
-        ..color = rpmColor.withValues(alpha: 0.5 + 0.5 * rpmRatio)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 4 + 5 * rpmRatio
-        ..strokeCap = StrokeCap.round
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 3 + 7 * rpmRatio);
-      canvas.drawArc(arcRect, math.pi * 0.55, -math.pi * 1.2 * rpmRatio, false,
-          arcPaint);
-    }
-
-    // --- ALT İNCE ÇİZGİLER ---
-    final linePaint = Paint()
-      ..color = lineColor
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke;
-    canvas.drawLine(
-        Offset(rect.left + 40, rect.center.dy + 50),
-        Offset(rect.left + rect.width * 0.3, rect.center.dy + 50),
-        linePaint);
-    canvas.drawLine(
-        Offset(rect.right - rect.width * 0.3, rect.center.dy + 50),
-        Offset(rect.right - 40, rect.center.dy + 50),
-        linePaint);
   }
 
   @override
   bool shouldRepaint(covariant _CapsulePainter old) =>
       old.speedRatio != speedRatio || old.rpmRatio != rpmRatio;
 }
-
