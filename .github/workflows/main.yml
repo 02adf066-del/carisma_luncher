@@ -30,7 +30,8 @@ jobs:
           flutter create --platforms=android --org com.carisma.launcher .
           pip install pillow && python3 -c 'import glob; from PIL import Image; im=Image.open("assets/carisma.png").convert("RGBA").resize((192,192)); [im.save(p,"PNG") for p in glob.glob("android/app/src/main/res/mipmap-*/ic_launcher.png")]'
           if [ -f carisma_3d.html ]; then cp carisma_3d.html assets/; fi
-          npm install three@0.147.0 && mkdir -p assets/three && cp node_modules/three/build/three.min.js node_modules/three/examples/js/controls/OrbitControls.js node_modules/three/examples/js/loaders/GLTFLoader.js assets/three/ && printf "    - assets/three/\n" >> pubspec.yaml && python3 -c "import base64; b=base64.b64encode(open('assets/carisma.glb','rb').read()).decode(); h=open('assets/carisma_3d.html').read().replace('__GLB_BASE64__', b); open('assets/carisma_3d.html','w').write(h)"
+          python3 -c "import base64; b=base64.b64encode(open('assets/carisma.png','rb').read()).decode(); h=open('assets/carisma_3d.html').read().replace('__CAR_IMG_B64__', b); open('assets/carisma_3d.html','w').write(h)"
+                 
                  
                     
        
