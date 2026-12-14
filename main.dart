@@ -949,25 +949,64 @@ class _CapsulePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // --- ARKA PLAN DEVRE ÇİZGİLERİ ---
+    final circuitPaint = Paint()
+      ..color = accentColor.withValues(alpha: 0.12)
+      ..strokeWidth = 1.0
+      ..style = PaintingStyle.stroke;
+
+    final dotPaint = Paint()
+      ..color = accentColor.withValues(alpha: 0.25)
+      ..style = PaintingStyle.fill;
+
+    for (double y = size.height * 0.08; y < size.height * 0.92; y += size.height * 0.11) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), circuitPaint);
+    }
+    for (double x = size.width * 0.05; x < size.width; x += size.width * 0.09) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height * 0.92), circuitPaint);
+    }
+
+    final corners = [
+      Offset(size.width * 0.04, size.height * 0.15),
+      Offset(size.width * 0.04, size.height * 0.78),
+      Offset(size.width * 0.96, size.height * 0.15),
+      Offset(size.width * 0.96, size.height * 0.78),
+      Offset(size.width * 0.18, size.height * 0.06),
+      Offset(size.width * 0.82, size.height * 0.06),
+    ];
+    for (final c in corners) {
+      canvas.drawCircle(c, 2.5, dotPaint);
+      canvas.drawCircle(
+        c,
+        7,
+        Paint()
+          ..color = accentColor.withValues(alpha: 0.2)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
+    }
+
+    // --- KAPSÜL ÇERÇEVE ---
     final borderPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3
-      ..color = Colors.white38;
+      ..strokeWidth = 4
+      ..color = Colors.white54;
 
     final glowPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 10
-      ..color = accentColor.withValues(alpha: 0.15)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12);
+      ..strokeWidth = 14
+      ..color = accentColor.withValues(alpha: 0.18)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16);
 
-    final rect = Rect.fromLTWH(size.width * 0.05, size.height * 0.10,
-        size.width * 0.90, size.height * 0.68);
+    final rect = Rect.fromLTWH(size.width * 0.015, size.height * 0.06,
+        size.width * 0.97, size.height * 0.74);
     final rrect =
         RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2));
 
     canvas.drawRRect(rrect, glowPaint);
     canvas.drawRRect(rrect, borderPaint);
 
+    // --- HIZ DERİNLİK EFEKTİ (Sol) ---
     if (speedRatio > 0.01) {
       final speedColor = Color.lerp(
         const Color(0xFF66D9FF),
@@ -975,26 +1014,27 @@ class _CapsulePainter extends CustomPainter {
         speedRatio,
       )!;
       final arcRect = Rect.fromLTWH(
-        rect.left + rect.height * 0.1,
-        rect.top + rect.height * 0.1,
-        rect.height * 0.9,
-        rect.height * 0.9,
+        rect.left + rect.height * 0.05,
+        rect.top + rect.height * 0.05,
+        rect.height * 0.95,
+        rect.height * 0.95,
       );
       final fillPaint = Paint()
-        ..color = speedColor.withValues(alpha: 0.06 + 0.25 * speedRatio)
+        ..color = speedColor.withValues(alpha: 0.08 + 0.3 * speedRatio)
         ..style = PaintingStyle.fill;
       canvas.drawArc(
-          arcRect, math.pi * 0.5, math.pi * 1.1 * speedRatio, true, fillPaint);
+          arcRect, math.pi * 0.45, math.pi * 1.2 * speedRatio, true, fillPaint);
       final arcPaint = Paint()
-        ..color = speedColor.withValues(alpha: 0.4 + 0.6 * speedRatio)
+        ..color = speedColor.withValues(alpha: 0.5 + 0.5 * speedRatio)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3 + 4 * speedRatio
+        ..strokeWidth = 4 + 5 * speedRatio
         ..strokeCap = StrokeCap.round
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2 + 6 * speedRatio);
-      canvas.drawArc(arcRect, math.pi * 0.5, math.pi * 1.1 * speedRatio, false,
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 3 + 7 * speedRatio);
+      canvas.drawArc(arcRect, math.pi * 0.45, math.pi * 1.2 * speedRatio, false,
           arcPaint);
     }
 
+    // --- RPM DERİNLİK EFEKTİ (Sağ) ---
     if (rpmRatio > 0.01) {
       final rpmColor = rpmRatio < 0.85
           ? Color.lerp(const Color(0xFF66D9FF), const Color(0xFF00E5FF),
@@ -1002,37 +1042,38 @@ class _CapsulePainter extends CustomPainter {
           : Color.lerp(const Color(0xFFFF6B6B), const Color(0xFFFF1744),
               (rpmRatio - 0.85) / 0.15)!;
       final arcRect = Rect.fromLTWH(
-        rect.right - rect.height,
-        rect.top + rect.height * 0.1,
-        rect.height * 0.9,
-        rect.height * 0.9,
+        rect.right - rect.height * 0.95,
+        rect.top + rect.height * 0.05,
+        rect.height * 0.95,
+        rect.height * 0.95,
       );
       final fillPaint = Paint()
-        ..color = rpmColor.withValues(alpha: 0.06 + 0.25 * rpmRatio)
+        ..color = rpmColor.withValues(alpha: 0.08 + 0.3 * rpmRatio)
         ..style = PaintingStyle.fill;
       canvas.drawArc(
-          arcRect, math.pi * 0.5, -math.pi * 1.1 * rpmRatio, true, fillPaint);
+          arcRect, math.pi * 0.55, -math.pi * 1.2 * rpmRatio, true, fillPaint);
       final arcPaint = Paint()
-        ..color = rpmColor.withValues(alpha: 0.4 + 0.6 * rpmRatio)
+        ..color = rpmColor.withValues(alpha: 0.5 + 0.5 * rpmRatio)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3 + 4 * rpmRatio
+        ..strokeWidth = 4 + 5 * rpmRatio
         ..strokeCap = StrokeCap.round
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2 + 6 * rpmRatio);
-      canvas.drawArc(arcRect, math.pi * 0.5, -math.pi * 1.1 * rpmRatio, false,
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 3 + 7 * rpmRatio);
+      canvas.drawArc(arcRect, math.pi * 0.55, -math.pi * 1.2 * rpmRatio, false,
           arcPaint);
     }
 
+    // --- ALT İNCE ÇİZGİLER ---
     final linePaint = Paint()
       ..color = lineColor
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke;
     canvas.drawLine(
-        Offset(rect.left + 16, rect.center.dy + 38),
-        Offset(rect.left + rect.width * 0.24, rect.center.dy + 38),
+        Offset(rect.left + 40, rect.center.dy + 50),
+        Offset(rect.left + rect.width * 0.3, rect.center.dy + 50),
         linePaint);
     canvas.drawLine(
-        Offset(rect.right - rect.width * 0.24, rect.center.dy + 38),
-        Offset(rect.right - 16, rect.center.dy + 38),
+        Offset(rect.right - rect.width * 0.3, rect.center.dy + 50),
+        Offset(rect.right - 40, rect.center.dy + 50),
         linePaint);
   }
 
@@ -1040,3 +1081,4 @@ class _CapsulePainter extends CustomPainter {
   bool shouldRepaint(covariant _CapsulePainter old) =>
       old.speedRatio != speedRatio || old.rpmRatio != rpmRatio;
 }
+
