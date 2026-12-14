@@ -8,8 +8,9 @@
     margin: 0; padding: 0; width: 100%; height: 100%;
     overflow: hidden; background-color: #000000;
     font-family: sans-serif;
+    touch-action: none;
   }
-  canvas { display: block; width: 100%; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 
   .color-toggle {
     position: absolute; top: 12px; right: 12px; z-index: 20;
@@ -38,16 +39,11 @@
     width: 26px; height: 26px; border: none; padding: 0;
     background: transparent; cursor: pointer;
   }
-  #errBox {
-    position: absolute; bottom: 8px; left: 8px; right: 8px;
-    color: #ff5555; font-size: 11px; z-index: 30; pointer-events: none;
-  }
 </style>
 __THREE_LIBS__
 </head>
 <body>
 
-<div id="errBox"></div>
 <button class="color-toggle" id="togglePalette">🎨</button>
 <div class="color-palette" id="palette">
   <div class="swatch" style="background:#c8d0d8;" data-color="#c8d0d8"></div>
@@ -60,16 +56,12 @@ __THREE_LIBS__
 </div>
 
 <script>
-window.onerror = function(msg) {
-  document.getElementById('errBox').innerText = "Hata: " + msg;
-};
-
-try {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x000000);
 
-  const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 100);
-  camera.position.set(3.4, 1.35, 3.6);
+  // Kamerayı aracın ön sağ çaprazına yerleştir
+  const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 100);
+  camera.position.set(3.2, 1.25, -3.5);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -79,41 +71,39 @@ try {
 
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
   controls.enablePan = false;
-  controls.minDistance = 2.4;
+  controls.enableRotate = true;
+  controls.rotateSpeed = 0.85;
+  controls.autoRotate = true;         // Aracı yavaşça otomatik döndürür (hem önü hem arkası görünür)
+  controls.autoRotateSpeed = 1.2;     // Zarif ve yavaş vitrin dönüş hızı
+  controls.target.set(0, 0.55, 0);
+  controls.minDistance = 2.6;
   controls.maxDistance = 6.5;
-  controls.maxPolarAngle = Math.PI / 2 - 0.04;
+  controls.maxPolarAngle = Math.PI / 2 - 0.03;
 
-  const ambientLight = new THREE.AmbientLight(0xffffff, 1.4);
+  // Kullanıcı parmağıyla dokunduğunda otomatik dönüşü durdur, bırakınca 3 sn sonra devam et
+  let resumeTimer;
+  controls.addEventListener('start', () => {
+    controls.autoRotate = false;
+    clearTimeout(resumeTimer);
+  });
+  controls.addEventListener('end', () => {
+    resumeTimer = setTimeout(() => {
+      controls.autoRotate = true;
+    }, 3000);
+  });
+
+  const ambientLight = new THREE.AmbientLight(0xffffff, 1.3);
   scene.add(ambientLight);
 
   const topLight = new THREE.DirectionalLight(0xffffff, 1.8);
-  topLight.position.set(4, 10, 6);
+  topLight.position.set(4, 10, -6);
   scene.add(topLight);
 
-  const sideLight = new THREE.DirectionalLight(0xdff8ff, 1.0);
-  sideLight.position.set(-6, 4, -4);
-  scene.add(sideLight);
-
-  function createGlowSprite(rgbaColor, scaleSize) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 128; canvas.height = 128;
-    const ctx = canvas.getContext('2d');
-    const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 60);
-    grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
-    grad.addColorStop(0.35, rgbaColor);
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 128);
-
-    const tex = new THREE.CanvasTexture(canvas);
-    const mat = new THREE.SpriteMaterial({
-      map: tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
-    });
-    const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(scaleSize, scaleSize, 1);
-    return sprite;
-  }
+  const rearLight = new THREE.DirectionalLight(0xdff8ff, 1.1);
+  rearLight.position.set(-5, 5, 6);
+  scene.add(rearLight);
 
   let wheelPivots = [];
   let bodyMaterials = [];
@@ -153,19 +143,17 @@ try {
 
   loader.parse(glbBuffer, '', (gltf) => {
     const rawCar = gltf.scene;
-    const carGroup = new THREE.Group();
 
     const box = new THREE.Box3().setFromObject(rawCar);
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z);
-    const scale = 3.4 / maxDim;
+    const scale = 3.5 / maxDim;
 
     rawCar.scale.setScalar(scale);
-    rawCar.position.sub(center.multiplyScalar(scale));
-    carGroup.add(rawCar);
-    scene.add(carGroup);
-    carGroup.updateMatrixWorld(true);
+    rawCar.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+    scene.add(rawCar);
+    rawCar.updateMatrixWorld(true);
 
     const wheelMeshes = [];
 
@@ -182,15 +170,18 @@ try {
             }
           }
           if (mName === 'clearglass') {
-            mat.emissive = new THREE.Color(0xd6f6ff);
-            mat.emissiveIntensity = 1.8;
-            mat.opacity = 0.75;
+            mat.color.setHex(0xe8fbff);
+            mat.emissive = new THREE.Color(0x9beeff);
+            mat.emissiveIntensity = 1.6;
+            mat.transparent = true;
+            mat.opacity = 0.85;
           }
           if (mName === 'redglass') {
-            mat.color.setHex(0xff1111);
-            mat.emissive = new THREE.Color(0xff0015);
-            mat.emissiveIntensity = 2.6;
-            mat.opacity = 0.85;
+            mat.color.setHex(0xff1118);
+            mat.emissive = new THREE.Color(0xff0011);
+            mat.emissiveIntensity = 2.4;
+            mat.transparent = true;
+            mat.opacity = 0.92;
           }
           if (mName === 'material_15') {
             mat.color.setHex(0xd0d5dd);
@@ -207,49 +198,28 @@ try {
     applyCarColor(savedColor);
 
     wheelMeshes.forEach((mesh) => {
-      const mBox = new THREE.Box3().setFromObject(mesh);
-      const mCenter = mBox.getCenter(new THREE.Vector3());
-      const pivot = new THREE.Group();
-      pivot.position.copy(mCenter);
-      carGroup.add(pivot);
-      pivot.attach(mesh);
-      wheelPivots.push(pivot);
+      mesh.geometry.computeBoundingBox();
+      const geomCenter = new THREE.Vector3();
+      mesh.geometry.boundingBox.getCenter(geomCenter);
+
+      mesh.geometry.translate(-geomCenter.x, -geomCenter.y, -geomCenter.z);
+      mesh.position.add(geomCenter);
+      wheelPivots.push(mesh);
     });
-
-    const finalBox = new THREE.Box3().setFromObject(carGroup);
-    carGroup.position.y = -finalBox.min.y;
-
-    const frontZ = finalBox.max.z - 0.08;
-    const rearZ = finalBox.min.z + 0.08;
-    const lightX = (finalBox.max.x - finalBox.min.x) * 0.34;
-    const frontY = (finalBox.max.y - finalBox.min.y) * 0.43;
-    const rearY = (finalBox.max.y - finalBox.min.y) * 0.52;
-
-    const drlL = createGlowSprite('rgba(190, 245, 255, 0.9)', 0.55);
-    drlL.position.set(lightX, frontY, frontZ);
-    const drlR = createGlowSprite('rgba(190, 245, 255, 0.9)', 0.55);
-    drlR.position.set(-lightX, frontY, frontZ);
-
-    const stopL = createGlowSprite('rgba(255, 20, 30, 0.95)', 0.6);
-    stopL.position.set(lightX, rearY, rearZ);
-    const stopR = createGlowSprite('rgba(255, 20, 30, 0.95)', 0.6);
-    stopR.position.set(-lightX, rearY, rearZ);
-
-    carGroup.add(drlL, drlR, stopL, stopR);
-  }, (err) => {
-    document.getElementById('errBox').innerText = "Model Hatasi: " + err;
   });
 
   const toggleBtn = document.getElementById('togglePalette');
   const palette = document.getElementById('palette');
   const customInput = document.getElementById('customColor');
 
-  toggleBtn.addEventListener('click', () => {
+  toggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
     palette.classList.toggle('active');
   });
 
   document.querySelectorAll('.swatch').forEach((swatch) => {
-    swatch.addEventListener('click', () => {
+    swatch.addEventListener('click', (e) => {
+      e.stopPropagation();
       document.querySelectorAll('.swatch').forEach(s => s.classList.remove('selected'));
       swatch.classList.add('selected');
       const color = swatch.getAttribute('data-color');
@@ -270,8 +240,8 @@ try {
   function animate() {
     requestAnimationFrame(animate);
     const step = currentSpeedKmh * 0.004;
-    wheelPivots.forEach((pivot) => {
-      pivot.rotation.x += step;
+    wheelPivots.forEach((wheel) => {
+      wheel.rotation.x -= step;
     });
     controls.update();
     renderer.render(scene, camera);
@@ -283,9 +253,6 @@ try {
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
-} catch (e) {
-  document.getElementById('errBox').innerText = "Sistem Hatasi: " + e.message;
-}
 </script>
 </body>
 </html>
