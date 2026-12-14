@@ -6,94 +6,260 @@
 <style>
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
-    overflow: hidden; background: #000000; touch-action: none;
-    display: flex; align-items: center; justify-content: center;
+    overflow: hidden; background-color: #000000;
+    font-family: sans-serif;
   }
-  .stage {
-    position: relative; width: 94%; max-width: 520px;
-    transition: transform 0.18s ease-out;
-  }
-  .car-img {
-    width: 100%; height: auto; display: block;
-    filter: drop-shadow(0 12px 24px rgba(0, 255, 255, 0.16));
-    user-select: none; -webkit-user-drag: none;
-  }
-  .zone {
-    position: absolute; border-radius: 14px;
-    border: 1.5px solid transparent;
-    transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .zone.open {
-    border-color: rgba(0, 255, 255, 0.85);
-    background: rgba(0, 255, 255, 0.14);
-    box-shadow: 0 0 18px rgba(0, 255, 255, 0.45);
-    transform: perspective(400px) rotateY(-22deg) scale(1.04);
-  }
-  /* Kaput, Kapı, Bagaj Dokunma Bölgeleri */
-  #hood  { left: 10%; top: 34%; width: 25%; height: 26%; }
-  #doorF { left: 36%; top: 28%; width: 22%; height: 38%; }
-  #doorR { left: 58%; top: 28%; width: 19%; height: 36%; }
-  #trunk { left: 77%; top: 30%; width: 15%; height: 26%; }
+  canvas { display: block; width: 100%; height: 100%; }
 
-  /* Ön Far Işık Efekti */
-  .headlight {
-    position: absolute; left: 7%; top: 47%; width: 10%; height: 10%;
-    border-radius: 50%; opacity: 0; pointer-events: auto;
-    background: radial-gradient(circle, rgba(255,255,255,0.95) 0%, rgba(0,255,255,0.55) 45%, transparent 75%);
-    box-shadow: -18px 0 36px rgba(180, 245, 255, 0.9);
-    transition: opacity 0.25s ease;
+  .color-toggle {
+    position: absolute; top: 12px; right: 12px; z-index: 20;
+    width: 38px; height: 38px; border-radius: 50%;
+    background: rgba(15, 25, 30, 0.85);
+    border: 1.5px solid rgba(0, 255, 255, 0.6);
+    color: #00ffff; font-size: 18px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; box-shadow: 0 0 12px rgba(0, 255, 255, 0.25);
   }
-  .headlight.on { opacity: 1; }
+  .color-palette {
+    position: absolute; top: 12px; right: 58px; z-index: 20;
+    display: none; gap: 8px; padding: 6px 10px;
+    background: rgba(10, 15, 18, 0.9);
+    border: 1px solid rgba(0, 255, 255, 0.45);
+    border-radius: 22px; backdrop-filter: blur(4px);
+  }
+  .color-palette.active { display: flex; align-items: center; }
+  .swatch {
+    width: 24px; height: 24px; border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.4);
+    cursor: pointer;
+  }
+  .swatch.selected { border-color: #00ffff; box-shadow: 0 0 8px #00ffff; }
+  input[type="color"] {
+    width: 26px; height: 26px; border: none; padding: 0;
+    background: transparent; cursor: pointer;
+  }
 </style>
+<script src="https://cloudflare.com"></script>
+<script src="https://jsdelivr.net"></script>
+<script src="https://jsdelivr.net"></script>
+<script src="https://jsdelivr.net"></script>
 </head>
 <body>
-<div class="stage" id="stage">
-  <img class="car-img" src="data:image/png;base64,__CAR_IMG_B64__" alt="Mitsubishi Carisma" />
-  <div class="headlight" id="lights"></div>
-  <div class="zone" id="hood"></div>
-  <div class="zone" id="doorF"></div>
-  <div class="zone" id="doorR"></div>
-  <div class="zone" id="trunk"></div>
+
+<button class="color-toggle" id="togglePalette">🎨</button>
+<div class="color-palette" id="palette">
+  <div class="swatch" style="background:#c8d0d8;" data-color="#c8d0d8"></div>
+  <div class="swatch" style="background:#4a525d;" data-color="#4a525d"></div>
+  <div class="swatch" style="background:#f2f4f7;" data-color="#f2f4f7"></div>
+  <div class="swatch" style="background:#16181d;" data-color="#16181d"></div>
+  <div class="swatch" style="background:#1e4d92;" data-color="#1e4d92"></div>
+  <div class="swatch" style="background:#b81d24;" data-color="#b81d24"></div>
+  <input type="color" id="customColor" value="#c8d0d8" />
 </div>
 
 <script>
-const stage = document.getElementById('stage');
-const lights = document.getElementById('lights');
-let startX = 0, startY = 0;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x000000);
 
-window.addEventListener('pointerdown', (e) => {
-  startX = e.clientX; startY = e.clientY;
-});
-window.addEventListener('pointermove', (e) => {
-  if (!startX) return;
-  const dx = Math.max(-18, Math.min(18, (e.clientX - startX) * 0.08));
-  const dy = Math.max(-10, Math.min(10, (e.clientY - startY) * 0.08));
-  stage.style.transform = `perspective(700px) rotateY(${dx}deg) rotateX(${-dy}deg)`;
-});
-window.addEventListener('pointerup', () => {
-  startX = 0; startY = 0;
-  stage.style.transform = 'perspective(700px) rotateY(0deg) rotateX(0deg)';
-});
+  const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 100);
+  camera.position.set(3.4, 1.35, 3.6);
 
-// Farlara tek dokunuşla yak/söndür
-lights.addEventListener('click', (e) => {
-  e.stopPropagation();
-  lights.classList.toggle('on');
-});
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  document.body.appendChild(renderer.domElement);
 
-// Kapı, kaput ve bagaja 2 defa dokununca (çift tık) aç/kapat
-document.querySelectorAll('.zone').forEach((zone) => {
-  let lastTap = 0;
-  zone.addEventListener('pointerup', (e) => {
-    const now = Date.now();
-    if (now - lastTap < 380) {
-      zone.classList.toggle('open');
-      lastTap = 0;
-    } else {
-      lastTap = now;
-    }
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.enablePan = false;
+  controls.minDistance = 2.4;
+  controls.maxDistance = 6.5;
+  controls.maxPolarAngle = Math.PI / 2 - 0.04;
+
+  const ambientLight = new THREE.AmbientLight(0xffffff, 1.3);
+  scene.add(ambientLight);
+
+  const topLight = new THREE.DirectionalLight(0xffffff, 1.8);
+  topLight.position.set(4, 10, 6);
+  scene.add(topLight);
+
+  const sideLight = new THREE.DirectionalLight(0xdff8ff, 1.0);
+  sideLight.position.set(-6, 4, -4);
+  scene.add(sideLight);
+
+  function createGlowSprite(rgbaColor, scaleSize) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128; canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 60);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    grad.addColorStop(0.35, rgbaColor);
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({
+      map: tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(scaleSize, scaleSize, 1);
+    return sprite;
+  }
+
+  let wheelPivots = [];
+  let bodyMaterials = [];
+  let currentSpeedKmh = 40;
+  let savedColor = localStorage.getItem('carisma_paint_color') || '#c8d0d8';
+
+  function applyCarColor(hexColor) {
+    savedColor = hexColor;
+    localStorage.setItem('carisma_paint_color', hexColor);
+    bodyMaterials.forEach((mat) => {
+      mat.color.set(hexColor);
+      mat.metalness = 0.78;
+      mat.roughness = 0.24;
+      mat.needsUpdate = true;
+    });
+  }
+
+  const dracoLoader = new THREE.DRACOLoader();
+  dracoLoader.setDecoderPath('https://gstatic.com');
+
+  const loader = new THREE.GLTFLoader();
+  loader.setDRACOLoader(dracoLoader);
+
+  loader.load('mitsubishi_carisma_liftback.glb', (gltf) => {
+    const rawCar = gltf.scene;
+    const carGroup = new THREE.Group();
+
+    const box = new THREE.Box3().setFromObject(rawCar);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const scale = 3.4 / maxDim;
+
+    rawCar.scale.setScalar(scale);
+    rawCar.position.sub(center.multiplyScalar(scale));
+    carGroup.add(rawCar);
+    scene.add(carGroup);
+    carGroup.updateMatrixWorld(true);
+
+    const wheelMeshes = [];
+
+    rawCar.traverse((child) => {
+      if (child.isMesh && child.material) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        mats.forEach((mat) => {
+          const mName = mat.name.toLowerCase();
+          const c = mat.color;
+
+          if (mName === 'carpaint' || mName.includes('body') || mName.includes('paint') || (c && c.b > c.r * 1.15 && c.b > 0.2)) {
+            if (!bodyMaterials.includes(mat)) {
+              bodyMaterials.push(mat);
+            }
+          }
+          if (mName === 'clearglass') {
+            mat.emissive = new THREE.Color(0xd6f6ff);
+            mat.emissiveIntensity = 1.8;
+            mat.opacity = 0.75;
+          }
+          if (mName === 'redglass') {
+            mat.color.setHex(0xff1111);
+            mat.emissive = new THREE.Color(0xff0015);
+            mat.emissiveIntensity = 2.6;
+            mat.opacity = 0.85;
+          }
+          if (mName === 'material_15') {
+            mat.color.setHex(0xd0d5dd);
+            mat.metalness = 0.85;
+            mat.roughness = 0.2;
+          }
+          if (mName === 'tire' || mName === 'material_15') {
+            wheelMeshes.push(child);
+          }
+        });
+      }
+    });
+
+    applyCarColor(savedColor);
+
+    wheelMeshes.forEach((mesh) => {
+      const mBox = new THREE.Box3().setFromObject(mesh);
+      const mCenter = mBox.getCenter(new THREE.Vector3());
+      const pivot = new THREE.Group();
+      pivot.position.copy(mCenter);
+      carGroup.add(pivot);
+      pivot.attach(mesh);
+      wheelPivots.push(pivot);
+    });
+
+    const finalBox = new THREE.Box3().setFromObject(carGroup);
+    carGroup.position.y = -finalBox.min.y;
+
+    const frontZ = finalBox.max.z - 0.08;
+    const rearZ = finalBox.min.z + 0.08;
+    const lightX = (finalBox.max.x - finalBox.min.x) * 0.34;
+    const frontY = (finalBox.max.y - finalBox.min.y) * 0.43;
+    const rearY = (finalBox.max.y - finalBox.min.y) * 0.52;
+
+    const drlL = createGlowSprite('rgba(190, 245, 255, 0.9)', 0.55);
+    drlL.position.set(lightX, frontY, frontZ);
+    const drlR = createGlowSprite('rgba(190, 245, 255, 0.9)', 0.55);
+    drlR.position.set(-lightX, frontY, frontZ);
+
+    const stopL = createGlowSprite('rgba(255, 20, 30, 0.95)', 0.6);
+    stopL.position.set(lightX, rearY, rearZ);
+    const stopR = createGlowSprite('rgba(255, 20, 30, 0.95)', 0.6);
+    stopR.position.set(-lightX, rearY, rearZ);
+
+    carGroup.add(drlL, drlR, stopL, stopR);
   });
-});
+
+  const toggleBtn = document.getElementById('togglePalette');
+  const palette = document.getElementById('palette');
+  const customInput = document.getElementById('customColor');
+
+  toggleBtn.addEventListener('click', () => {
+    palette.classList.toggle('active');
+  });
+
+  document.querySelectorAll('.swatch').forEach((swatch) => {
+    swatch.addEventListener('click', () => {
+      document.querySelectorAll('.swatch').forEach(s => s.classList.remove('selected'));
+      swatch.classList.add('selected');
+      const color = swatch.getAttribute('data-color');
+      customInput.value = color;
+      applyCarColor(color);
+    });
+  });
+
+  customInput.addEventListener('input', (e) => {
+    document.querySelectorAll('.swatch').forEach(s => s.classList.remove('selected'));
+    applyCarColor(e.target.value);
+  });
+
+  window.setCarSpeed = function(kmh) {
+    currentSpeedKmh = Math.max(0, parseFloat(kmh) || 0);
+  };
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const step = currentSpeedKmh * 0.004;
+    wheelPivots.forEach((pivot) => {
+      pivot.rotation.x += step;
+    });
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  animate();
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
 </script>
 </body>
 </html>
