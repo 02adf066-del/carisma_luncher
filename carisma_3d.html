@@ -124,13 +124,27 @@
     });
   }
 
+  // Base64 Gömülü 3D Veriyi Çöz ve Doğrudan Belleğe Yükle (CORS Engeline Takılmaz)
+  function base64ToArrayBuffer(base64) {
+    const binaryString = atob(base64);
+    const len = binaryString.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binaryString.charCodeAt(i);
+    }
+    return bytes.buffer;
+  }
+
   const dracoLoader = new THREE.DRACOLoader();
   dracoLoader.setDecoderPath('https://gstatic.com');
 
   const loader = new THREE.GLTFLoader();
   loader.setDRACOLoader(dracoLoader);
 
-  loader.load('mitsubishi_carisma_liftback.glb', (gltf) => {
+  const glbBase64 = "__CAR_GLB_B64__";
+  const glbBuffer = base64ToArrayBuffer(glbBase64);
+
+  loader.parse(glbBuffer, '', (gltf) => {
     const rawCar = gltf.scene;
     const carGroup = new THREE.Group();
 
