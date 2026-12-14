@@ -78,7 +78,8 @@ class _CarDashboardScreenState extends State<CarDashboardScreen>
 
   late AnimationController _waveCtrl;
   late Animation<double> _waveAnim;
-
+  String _carState = "closed";
+  late AnimationController _carAnim;
   static const Color _accentColor = Color(0xFF66D9FF);
   static const Color _softLineColor = Color(0xFF335566);
 
@@ -115,6 +116,10 @@ class _CarDashboardScreenState extends State<CarDashboardScreen>
       duration: const Duration(seconds: 2),
     )..repeat(reverse: true);
     _waveAnim = CurvedAnimation(parent: _waveCtrl, curve: Curves.easeInOut);
+    _carAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 2),
+    )..repeat();
   }
 
   @override
@@ -127,6 +132,7 @@ class _CarDashboardScreenState extends State<CarDashboardScreen>
     _durSub?.cancel();
     _obdSub?.cancel();
     _waveCtrl.dispose();
+    _carAnim.dispose();
     _audio.dispose();
     _obd?.close().catchError((_) {});
     super.dispose();
@@ -445,7 +451,20 @@ TextStyle _getCustomTextStyle() {
           color: c);
   }
 }
-
+String _carAsset(String state) {
+  switch (state) {
+    case "door":
+      return 'assets/carisma_door.png';
+    case "door2":
+      return 'assets/carisma_door2.png';
+    case "hood":
+      return 'assets/carisma_hood.png';
+    case "trunk":
+      return 'assets/carisma_trunk.png';
+    default:
+      return 'assets/carisma.png';
+  }
+}
 void _editCustomText() {
   final ctrl = TextEditingController(text: _customText);
   showDialog(
@@ -634,18 +653,34 @@ Widget _bmwGaugePanel() {
                       style: _getCustomTextStyle()),
                 ),
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Image.asset(
-                      'assets/carisma.png',
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const Icon(
-                          Icons.directions_car,
-                          size: 80,
-                          color: _accentColor),
-                    ),
-                  ),
-                ),
+  child: Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: GestureDetector(
+      onTap: () {
+        setState(() {
+          const states = ["closed", "door", "door2", "hood", "trunk"];
+          final idx = states.indexOf(_carState);
+          _carState = states[(idx + 1) % states.length];
+        });
+      },
+      onDoubleTap: () {
+        setState(() => _carState = "closed");
+      },
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 400),
+        child: Image.asset(
+          _carAsset(_carState),
+          key: ValueKey(_carState),
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => const Icon(
+              Icons.directions_car,
+              size: 80,
+              color: _accentColor),
+        ),
+      ),
+    ),
+  ),
+),
                 GestureDetector(
                   onTap: _showSongsModal,
                   child: Container(
