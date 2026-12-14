@@ -6,143 +6,94 @@
 <style>
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
-    overflow: hidden; background: transparent; touch-action: none;
+    overflow: hidden; background: #000000; touch-action: none;
+    display: flex; align-items: center; justify-content: center;
   }
-  canvas { display: block; width: 100%; height: 100%; }
+  .stage {
+    position: relative; width: 94%; max-width: 520px;
+    transition: transform 0.18s ease-out;
+  }
+  .car-img {
+    width: 100%; height: auto; display: block;
+    filter: drop-shadow(0 12px 24px rgba(0, 255, 255, 0.16));
+    user-select: none; -webkit-user-drag: none;
+  }
+  .zone {
+    position: absolute; border-radius: 14px;
+    border: 1.5px solid transparent;
+    transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .zone.open {
+    border-color: rgba(0, 255, 255, 0.85);
+    background: rgba(0, 255, 255, 0.14);
+    box-shadow: 0 0 18px rgba(0, 255, 255, 0.45);
+    transform: perspective(400px) rotateY(-22deg) scale(1.04);
+  }
+  /* Kaput, Kapı, Bagaj Dokunma Bölgeleri */
+  #hood  { left: 10%; top: 34%; width: 25%; height: 26%; }
+  #doorF { left: 36%; top: 28%; width: 22%; height: 38%; }
+  #doorR { left: 58%; top: 28%; width: 19%; height: 36%; }
+  #trunk { left: 77%; top: 30%; width: 15%; height: 26%; }
+
+  /* Ön Far Işık Efekti */
+  .headlight {
+    position: absolute; left: 7%; top: 47%; width: 10%; height: 10%;
+    border-radius: 50%; opacity: 0; pointer-events: auto;
+    background: radial-gradient(circle, rgba(255,255,255,0.95) 0%, rgba(0,255,255,0.55) 45%, transparent 75%);
+    box-shadow: -18px 0 36px rgba(180, 245, 255, 0.9);
+    transition: opacity 0.25s ease;
+  }
+  .headlight.on { opacity: 1; }
 </style>
-<script src="./three/three.min.js"></script>
-<script src="./three/OrbitControls.js"></script>
-<script src="./three/GLTFLoader.js"></script>
 </head>
 <body>
+<div class="stage" id="stage">
+  <img class="car-img" src="data:image/png;base64,__CAR_IMG_B64__" alt="Mitsubishi Carisma" />
+  <div class="headlight" id="lights"></div>
+  <div class="zone" id="hood"></div>
+  <div class="zone" id="doorF"></div>
+  <div class="zone" id="doorR"></div>
+  <div class="zone" id="trunk"></div>
+</div>
+
 <script>
-const GLB_B64 = "__GLB_BASE64__";
+const stage = document.getElementById('stage');
+const lights = document.getElementById('lights');
+let startX = 0, startY = 0;
 
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 100);
-camera.position.set(3.2, 1.3, 3.6);
+window.addEventListener('pointerdown', (e) => {
+  startX = e.clientX; startY = e.clientY;
+});
+window.addEventListener('pointermove', (e) => {
+  if (!startX) return;
+  const dx = Math.max(-18, Math.min(18, (e.clientX - startX) * 0.08));
+  const dy = Math.max(-10, Math.min(10, (e.clientY - startY) * 0.08));
+  stage.style.transform = `perspective(700px) rotateY(${dx}deg) rotateX(${-dy}deg)`;
+});
+window.addEventListener('pointerup', () => {
+  startX = 0; startY = 0;
+  stage.style.transform = 'perspective(700px) rotateY(0deg) rotateX(0deg)';
+});
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setClearColor(0x000000, 0);
-document.body.appendChild(renderer.domElement);
+// Farlara tek dokunuşla yak/söndür
+lights.addEventListener('click', (e) => {
+  e.stopPropagation();
+  lights.classList.toggle('on');
+});
 
-const controls = new THREE.OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-controls.dampingFactor = 0.06;
-controls.enablePan = false;
-controls.minDistance = 2.0;
-controls.maxDistance = 7.0;
-controls.target.set(0, 0.5, 0);
-
-scene.add(new THREE.AmbientLight(0xffffff, 1.8));
-const dir1 = new THREE.DirectionalLight(0xffffff, 2.2);
-dir1.position.set(5, 8, 5);
-scene.add(dir1);
-const dir2 = new THREE.DirectionalLight(0x00ffff, 1.2);
-dir2.position.set(-5, 3, -4);
-scene.add(dir2);
-
-const parts = {};
-const states = {
-  Door_FL: { open: false, axis: 'y', target: -0.95, current: 0 },
-  Door_FR: { open: false, axis: 'y', target: 0.95, current: 0 },
-  Door_RL: { open: false, axis: 'y', target: -0.95, current: 0 },
-  Door_RR: { open: false, axis: 'y', target: 0.95, current: 0 },
-  Hood:    { open: false, axis: 'x', target: -0.65, current: 0 },
-  Trunk:   { open: false, axis: 'x', target: 0.75, current: 0 },
-  Sunroof: { open: false, axis: 'z', target: -0.35, current: 0, slide: true }
-};
-
-function base64ToArrayBuffer(base64) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes.buffer;
-}
-
-const loader = new THREE.GLTFLoader();
-loader.parse(base64ToArrayBuffer(GLB_B64), '', function(gltf) {
-  const model = gltf.scene;
-  const box = new THREE.Box3().setFromObject(model);
-  const size = box.getSize(new THREE.Vector3());
-  const center = box.getCenter(new THREE.Vector3());
-  const scale = 3.2 / Math.max(size.x, size.y, size.z);
-  model.scale.setScalar(scale);
-  model.position.sub(center.multiplyScalar(scale));
-  model.position.y += (size.y * scale) * 0.48;
-
-  model.traverse(function(obj) {
-    for (const key of Object.keys(states)) {
-      if (obj.name && obj.name.toLowerCase().includes(key.toLowerCase())) {
-        parts[key] = obj;
-        states[key].baseRot = obj.rotation[states[key].axis];
-        states[key].basePos = obj.position[states[key].axis];
-      }
+// Kapı, kaput ve bagaja 2 defa dokununca (çift tık) aç/kapat
+document.querySelectorAll('.zone').forEach((zone) => {
+  let lastTap = 0;
+  zone.addEventListener('pointerup', (e) => {
+    const now = Date.now();
+    if (now - lastTap < 380) {
+      zone.classList.toggle('open');
+      lastTap = 0;
+    } else {
+      lastTap = now;
     }
   });
-  scene.add(model);
 });
-
-const raycaster = new THREE.Raycaster();
-const pointer = new THREE.Vector2();
-let lastTapTime = 0;
-let lastTapX = 0;
-let lastTapY = 0;
-
-window.addEventListener('pointerup', function(e) {
-  const now = Date.now();
-  const dt = now - lastTapTime;
-  const dist = Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY);
-  lastTapTime = now;
-  lastTapX = e.clientX;
-  lastTapY = e.clientY;
-
-  if (dt > 380 || dist > 25) return;
-
-  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
-  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
-  raycaster.setFromCamera(pointer, camera);
-  const hits = raycaster.intersectObjects(scene.children, true);
-  for (const hit of hits) {
-    let cur = hit.object;
-    while (cur) {
-      for (const key of Object.keys(states)) {
-        if (cur.name && cur.name.toLowerCase().includes(key.toLowerCase())) {
-          states[key].open = !states[key].open;
-          lastTapTime = 0;
-          return;
-        }
-      }
-      cur = cur.parent;
-    }
-  }
-});
-
-window.addEventListener('resize', function() {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
-
-function animate() {
-  requestAnimationFrame(animate);
-  for (const [key, st] of Object.entries(states)) {
-    const obj = parts[key];
-    if (!obj) continue;
-    const goal = st.open ? st.target : 0;
-    st.current += (goal - st.current) * 0.12;
-    if (st.slide && st.basePos !== undefined) {
-      obj.position[st.axis] = st.basePos + st.current;
-    } else if (st.baseRot !== undefined) {
-      obj.rotation[st.axis] = st.baseRot + st.current;
-    }
-  }
-  controls.update();
-  renderer.render(scene, camera);
-}
-animate();
 </script>
 </body>
 </html>
