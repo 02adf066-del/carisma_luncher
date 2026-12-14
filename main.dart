@@ -12,6 +12,7 @@ import 'package:on_audio_query_pluse/on_audio_query.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:installed_apps/installed_apps.dart';
 import 'package:installed_apps/app_info.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -61,6 +62,7 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
   double _stft = 0.0;
   double _ltft = 0.0;
   String _rawDtcBuffer = "";
+late final WebViewController _car3dController;
   
 
   BluetoothConnection? _obdConnection;
@@ -128,6 +130,10 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
 
     await Future.delayed(const Duration(milliseconds: 500));
     try { _loadSongs(); } catch (e) {}
+        _car3dController = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.transparent)
+      ..loadFlutterAsset('assets/carisma_3d.html');
     
     try { _autoConnectObd(); } catch (e) {}
 
@@ -628,7 +634,8 @@ children: [
                child: Column(
                  mainAxisAlignment: MainAxisAlignment.center,
                  children: [
-                   Expanded(child: Image.asset('assets/carisma.png', fit: BoxFit.contain)),
+                   Expanded(child: WebViewWidget(controller: _car3dController)),
+                   
                    const SizedBox(height: 2),
                    const Text(
                      "MITSUBISHI CARISMA",
