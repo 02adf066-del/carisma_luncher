@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:io';
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bluetooth_serial_plus/flutter_bluetooth_serial_plus.dart';
@@ -14,20 +15,21 @@ import 'package:installed_apps/installed_apps.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-  SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+  SystemChrome.setPreferredOrientations([
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ]);
   runApp(const CarismaApp());
 }
+
 class CarismaApp extends StatelessWidget {
   const CarismaApp({super.key});
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: Colors.black,
-        canvasColor: Colors.black,
-        colorScheme: const ColorScheme.dark(surface: Colors.black, primary: Colors.cyanAccent),
-      ),
+      theme: ThemeData.dark().copyWith(scaffoldBackgroundColor: Colors.black),
       home: const CarDashboardScreen(),
     );
   }
@@ -35,323 +37,594 @@ class CarismaApp extends StatelessWidget {
 
 class CarDashboardScreen extends StatefulWidget {
   const CarDashboardScreen({super.key});
+
   @override
   State<CarDashboardScreen> createState() => _CarDashboardScreenState();
 }
+
 class _CarDashboardScreenState extends State<CarDashboardScreen> {
-  final AudioPlayer _player = AudioPlayer();
-  List<File> _songs = [];
-  int _songIdx = -1;
-  bool _playing = false;
+  final AudioPlayer _audio = AudioPlayer();
+  StreamSubscription<PlayerState>? _audioSub;
+  List<File> _tracks = [];
+  int _trackIndex = -1;
+  bool _isPlaying = false;
 
   BluetoothConnection? _obd;
+  StreamSubscription<Uint8List>? _obdSub;
   bool _obdOk = false, _connecting = false;
   String _obdStatus = "OBD Aranıyor";
   int _speed = 0, _rpm = 0, _temp = 0, _load = 0;
   double _stft = 0.0, _ltft = 0.0;
   String _volt = "0.0 V", _clock = "", _date = "";
+
   String _buf = "", _lastCmd = "", _dtcBuf = "";
   Timer? _pollTimer, _reconnTimer, _clockTimer;
-  int _pollIdx = 0;
-  int _pSpeed = 0, _pRpm = 0, _pTemp = 0, _pLoad = 0;
+  int _pollIdx = 0, _pSpeed = 0, _pRpm = 0, _pTemp = 0, _pLoad = 0;
   double _pStft = 0.0, _pLtft = 0.0;
   String _pVolt = "0.0 V";
   List<String> _dtcs = [];
+  bool _polling = false;
   bool _dtcReading = false;
-    static const Map<String, String> carismaDtc = {
-    "P0700": "Şanzıman kontrol modülü arızası",
-    "P0300": "Rastgele silindir ateşleme hatası",
-    "P0128": "Termostat arızası (soğutma suyu düşük)",
-    "P0562": "Sistem voltajı düşük",
-    "P0011": "VVT sistemi arızası",
-    "P0133": "O2 sensörü yavaş yanıt",
-    "P0420": "Katalizör verimliliği düşük",
-  };
-    int _teamIdx = 0;
+
+  String _customText = "MITSUBISHI CARISMA";
+  int _textStyleIdx = 0;
+  int _textColorIdx = 0;
+  int _teamIdx = 0;
+
   final List<Map<String, dynamic>> _teams = [
-    {'name': 'Beşiktaş', 'asset': 'assets/bjk_logo.png', 'color': Colors.white},
-    {'name': 'Galatasaray', 'asset': 'assets/gs_logi.png', 'color': Colors.amber},
-    {'name': 'Fenerbahçe', 'asset': 'assets/fb_logo.png', 'color': Colors.yellowAccent},
-    {'name': 'Trabzonspor', 'asset': 'assets/ts_logo.png', 'color': Colors.lightBlueAccent},
+    {'name': 'Beşiktaş', 'asset': 'assets/bjk_logo.png'},
+    {'name': 'Galatasaray', 'asset': 'assets/gs_logi.png'},
+    {'name': 'Fenerbahçe', 'asset': 'assets/fb_logo.png'},
+    {'name': 'Trabzonspor', 'asset': 'assets/ts_logo.png'},
   ];
-    @override
+
+  @override
   void initState() {
     super.initState();
+    _loadPrefs();
     _updateClock();
-    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) => _updateClock());
+    _clockTimer =
+        Timer.periodic(const Duration(seconds: 1), (_) => _updateClock());
     _startServices();
-    _player.playerStateStream.listen((st) {
-      if (mounted) setState(() => _playing = st.playing);
-      if (st.processingState == ProcessingState.completed && _songs.isNotEmpty) {
-        _playSong(_songIdx + 1);
+    _audioSub = _audio.playerStateStream.listen((st) {
+      if (mounted) setState(() => _isPlaying = st.playing);
+      if (st.processingState == ProcessingState.completed && _tracks.isNotEmpty) {
+        _playTrack(_trackIndex + 1);
       }
     });
   }
-    void _updateClock() {
-    final now = DateTime.now();
-    const months = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
-    const days = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
-    final t = "${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}";
-    final d = "${now.day} ${months[now.month - 1]} ${days[now.weekday - 1]}";
-    if (mounted && (t != _clock || d != _date)) setState(() { _clock = t; _date = d; });
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _reconnTimer?.cancel();
+    _clockTimer?.cancel();
+    _audioSub?.cancel();
+    _obdSub?.cancel();
+    _audio.dispose();
+    _obd?.close().catchError((_) {});
+    super.dispose();
   }
 
-      Future<void> _startServices() async {
-    try {
-      await [Permission.audio, Permission.storage, Permission.bluetoothConnect, Permission.bluetoothScan].request();
-    } catch (_) {}
-    await Future.delayed(const Duration(milliseconds: 400));
-    try { await _loadSongs(); } catch (_) {}
-    try { await _connectObd(); } catch (_) {}
-    _reconnTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!_obdOk && !_connecting) _connectObd();
+  Future<void> _loadPrefs() async {
+    final sp = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _customText = sp.getString('custom_text') ?? "MITSUBISHI CARISMA";
+      _textStyleIdx = sp.getInt('text_style_idx') ?? 0;
+      _textColorIdx = sp.getInt('text_color_idx') ?? 0;
+      _teamIdx = (sp.getInt('team_idx') ?? 0) % _teams.length;
     });
   }
 
-  Future<void> _switchToBtMusic() async {
-    try { await _player.pause(); } catch (_) {}
+  void _updateClock() {
+    final now = DateTime.now();
+    const months = [
+      "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+      "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+    ];
+    const days = [
+      "Pazartesi", "Salı", "Çarşamba", "Perşembe",
+      "Cuma", "Cumartesi", "Pazar"
+    ];
+    final t =
+        "${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}";
+    final d = "${now.day} ${months[now.month - 1]} ${days[now.weekday - 1]}";
+    if (mounted && (t != _clock || d != _date)) {
+      setState(() {
+        _clock = t;
+        _date = d;
+      });
+    }
+  }
+
+  Future<void> _startServices() async {
+    final perms = <Permission>[
+      Permission.audio,
+      Permission.bluetoothConnect,
+      Permission.bluetoothScan,
+    ];
+    if (await Permission.storage.isDenied) perms.add(Permission.storage);
+    if (await Permission.manageExternalStorage.isDenied) {
+      perms.add(Permission.manageExternalStorage);
+    }
+    await perms.request();
+
+    await _scanAudioFiles();
+    await _initObdLink();
+    _reconnTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_obdOk && !_connecting) _initObdLink();
+    });
+  }
+
+  Future<void> _openBtAudio() async {
+    await _audio.pause().catchError((_) {});
     final apps = await InstalledApps.getInstalledApps(true, false);
     for (final a in apps) {
-      final n = a.name.toLowerCase(), p = a.packageName.toLowerCase();
-      if (n.contains("bt music") || n.contains("bluetooth") || p.contains("btmusic") || p.contains("a2dp")) {
+      if (RegExp(r'bt\s*music|bluetooth|btmusic|a2dp', caseSensitive: false)
+          .hasMatch("${a.name} ${a.packageName}")) {
         await InstalledApps.startApp(a.packageName);
         return;
       }
     }
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("BT Müzik uygulaması bulunamadı")));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Bluetooth ses uygulaması bulunamadı")),
+      );
     }
   }
-    Future<void> _connectObd() async {
+
+  Future<void> _initObdLink() async {
     if (_connecting) return;
     _connecting = true;
     try {
+      await _obdSub?.cancel();
       await _obd?.close().catchError((_) {});
+      _obd = null;
+
       final sp = await SharedPreferences.getInstance();
       String? mac = sp.getString('obd_mac_address');
       if (mac == null) {
-        final list = await FlutterBluetoothSerial.instance.getBondedDevices();
-        for (final dev in list) {
-          if (RegExp(r'OBD|ELM|V-LINK', caseSensitive: false).hasMatch(dev.name ?? '')) {
-            mac = dev.address;
+        for (final d in await FlutterBluetoothSerial.instance.getBondedDevices()) {
+          if (RegExp(r'OBD|ELM|V-LINK', caseSensitive: false)
+              .hasMatch(d.name ?? '')) {
+            mac = d.address;
             await sp.setString('obd_mac_address', mac);
             break;
           }
         }
       }
-            if (mac == null) {
+
+      if (mac == null) {
         if (mounted) setState(() => _obdStatus = "Cihaz Seç");
         return;
       }
+
       if (mounted) setState(() => _obdStatus = "Bağlanıyor...");
-      _obd = await BluetoothConnection.toAddress(mac);
-      if (mounted) setState(() { _obdOk = true; _obdStatus = "OBD Bağlı"; });
-      _obd!.input!.listen(_onData).onDone(() {
-        if (mounted) setState(() { _obdOk = false; _obdStatus = "Koptu"; });
-        _pollTimer?.cancel();
-      });
-            for (final c in ["ATZ", "ATE0", "ATL0", "ATSP0"]) {
-        await _sendCmd(c);
-        await Future.delayed(Duration(milliseconds: c == "ATZ" ? 1200 : 300));
+      try {
+        _obd = await BluetoothConnection.toAddress(mac, secure: true);
+      } catch (_) {
+        _obd = await BluetoothConnection.toAddress(mac, secure: false);
       }
-      await _sendCmd("0100");
-      await Future.delayed(const Duration(milliseconds: 300));
-            const cmds = ["010D", "010C", "0105", "0104", "0106", "0107", "ATRV"];
-      _pollIdx = 0;
-      _pollTimer?.cancel();
-      _pollTimer = Timer.periodic(const Duration(milliseconds: 350), (_) async {
-        if (!_obdOk) return;
-        await _sendCmd(cmds[_pollIdx++ % cmds.length]);
+      if (mounted) {
+        setState(() {
+          _obdOk = true;
+          _obdStatus = "OBD Bağlı";
+        });
+      }
+
+      _obdSub = _obd!.input!.listen(_handleIncoming);
+      _obdSub?.onDone(() {
         if (mounted) {
           setState(() {
-            _speed = _pSpeed; _rpm = _pRpm; _temp = _pTemp;
-            _load = _pLoad; _stft = _pStft; _ltft = _pLtft; _volt = _pVolt;
+            _obdOk = false;
+            _obdStatus = "Koptu";
           });
         }
+        _pollTimer?.cancel();
+        _obd = null;
       });
-    } catch (_) {
-      if (mounted) setState(() { _obdOk = false; _obdStatus = "Bekleniyor"; });
+
+      for (final c in ["ATZ", "ATE0", "ATL0", "ATSP0"]) {
+        await _writeObd(c);
+        await Future.delayed(Duration(milliseconds: c == "ATZ" ? 1200 : 300));
+      }
+      await _writeObd("0100");
+      await Future.delayed(const Duration(milliseconds: 300));
+
+      const q = ["010D", "010C", "0105", "0104", "0106", "0107", "ATRV"];
+      _pollTimer?.cancel();
+      _pollTimer = Timer.periodic(const Duration(milliseconds: 350), (_) async {
+        if (!_obdOk || _polling || _dtcReading) return;
+        _polling = true;
+        try {
+          await _writeObd(q[_pollIdx++ % q.length]);
+          if (mounted) {
+            setState(() {
+              _speed = _pSpeed;
+              _rpm = _pRpm;
+              _temp = _pTemp;
+              _load = _pLoad;
+              _stft = _pStft;
+              _ltft = _pLtft;
+              _volt = _pVolt;
+            });
+          }
+        } finally {
+          _polling = false;
+        }
+      });
+    } catch (e) {
+      debugPrint("OBD init hatası: $e");
+      if (mounted) {
+        setState(() {
+          _obdOk = false;
+          _obdStatus = "Bekleniyor";
+        });
+      }
     } finally {
       _connecting = false;
     }
-    }
-    Future<void> _sendCmd(String c) async {
+  }
+
+  Future<void> _writeObd(String cmd) async {
     if (_obd != null && _obd!.isConnected) {
-      _lastCmd = c;
-      _obd!.output.add(Uint8List.fromList(utf8.encode("$c\r")));
+      _lastCmd = cmd;
+      _obd!.output.add(Uint8List.fromList(utf8.encode("$cmd\r")));
       await _obd!.output.allSent;
     }
   }
 
-  void _onData(Uint8List d) {
-    _buf += utf8.decode(d, allowMalformed: true);
+  Future<void> _readDtcs() async {
+    if (!_obdOk || _dtcReading) return;
+    _dtcReading = true;
+    _dtcBuf = "";
+    try {
+      await _writeObd("03");
+      await Future.delayed(const Duration(milliseconds: 800));
+    } finally {
+      _dtcReading = false;
+    }
+  }
+
+  void _handleIncoming(Uint8List data) {
+    _buf += utf8.decode(data, allowMalformed: true);
     if (_buf.contains('>')) {
       final clean = _buf.replaceAll(RegExp(r'[>\r\n]'), ' ').trim();
       _buf = "";
       if (_lastCmd == "03") {
         _dtcBuf += " $clean";
-        if (_dtcBuf.contains("43")) { _parseDtc(_dtcBuf); _dtcBuf = ""; }
+        if (_dtcBuf.contains("43")) {
+          _decodeDtcs(_dtcBuf);
+          _dtcBuf = "";
+        }
       } else {
-        _parseObd(clean);
+        _decodeObd(clean);
       }
     }
   }
-    void _parseObd(String raw) {
+
+  void _decodeObd(String txt) {
     if (!mounted) return;
-    if (_lastCmd == "04" && raw.contains("44")) { setState(() => _dtcs = []); return; }
-    if (_lastCmd == "ATRV") {
-      final match = RegExp(r'(\d+\.\d+)\s*V').firstMatch(raw);
-      if (match != null) _pVolt = "${match.group(1)} V";
+    if (_lastCmd == "04" && txt.contains("44")) {
+      setState(() => _dtcs = []);
       return;
     }
-    final bytes = raw.split(RegExp(r'\s+')).where((x) => x.length == 2).toList();
-    int? readPid(String pid, [int off = 0]) {
-      for (int i = 0; i < bytes.length - 1; i++) {
-        if (bytes[i].toUpperCase() == "41" && bytes[i + 1].toUpperCase() == pid) {
-          return (i + 2 + off < bytes.length) ? int.tryParse(bytes[i + 2 + off], radix: 16) : null;
+    if (_lastCmd == "ATRV") {
+      final v = RegExp(r'(\d+\.\d+)\s*V').firstMatch(txt);
+      if (v != null) _pVolt = "${v.group(1)} V";
+      return;
+    }
+    final b = txt.split(RegExp(r'\s+')).where((x) => x.length == 2).toList();
+    int? pid(String id, [int o = 0]) {
+      for (int i = 0; i < b.length - 1; i++) {
+        if (b[i].toUpperCase() == "41" &&
+            b[i + 1].toUpperCase() == id &&
+            i + 2 + o < b.length) {
+          return int.tryParse(b[i + 2 + o], radix: 16);
         }
       }
       return null;
     }
-    final s = readPid("0D"); if (s != null) _pSpeed = s;
-    final r1 = readPid("0C", 0), r2 = readPid("0C", 1);
+
+    final s = pid("0D");
+    if (s != null) _pSpeed = s;
+    final r1 = pid("0C", 0), r2 = pid("0C", 1);
     if (r1 != null && r2 != null) _pRpm = ((r1 * 256) + r2) ~/ 4;
-    final t = readPid("05"); if (t != null) _pTemp = t - 40;
-    final l = readPid("04"); if (l != null) _pLoad = (l * 100) ~/ 255;
-    final st = readPid("06"); if (st != null) _pStft = ((st - 128) * 100.0) / 128.0;
-    final lt = readPid("07"); if (lt != null) _pLtft = ((lt - 128) * 100.0) / 128.0;
-    }
-    Future<void> _fetchFaults() async {
-    if (!_obdOk) return;
-    _dtcBuf = "";
-    setState(() { _dtcReading = true; _dtcs = []; });
-    await _sendCmd("03");
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (mounted) setState(() => _dtcReading = false);
+    final t = pid("05");
+    if (t != null) _pTemp = t - 40;
+    final l = pid("04");
+    if (l != null) _pLoad = (l * 100) ~/ 255;
+    final st = pid("06");
+    if (st != null) _pStft = ((st - 128) * 100.0) / 128.0;
+    final lt = pid("07");
+    if (lt != null) _pLtft = ((lt - 128) * 100.0) / 128.0;
   }
 
-  Future<void> _wipeFaults() async {
-    if (!_obdOk) return;
-    await _sendCmd("04");
-    await Future.delayed(const Duration(milliseconds: 500));
-    if (mounted) setState(() => _dtcs = []);
+  void _decodeDtcs(String raw) {
+    final hex = raw.split(RegExp(r'\s+')).where((x) => x.length == 2).toList();
+    final res = <String>[];
+    int i = hex.indexWhere((e) => e.toUpperCase() == "43") + 1;
+    while (i > 0 && i + 1 < hex.length) {
+      final a = int.tryParse(hex[i], radix: 16) ?? 0;
+      final b = int.tryParse(hex[i + 1], radix: 16) ?? 0;
+      if (a == 0 && b == 0) break;
+      res.add(
+          "${["P", "C", "B", "U"][a >> 6]}${(((a & 0x3F) << 4) | b).toRadixString(16).toUpperCase().padLeft(3, '0')}");
+      i += 2;
+    }
+    if (mounted) setState(() => _dtcs = res);
   }
-    void _parseDtc(String txt) {
-    final hex = txt.split(RegExp(r'\s+')).where((v) => v.length == 2).toList();
-    final out = <String>[];
-    int k = hex.indexWhere((e) => e.toUpperCase() == "43") + 1;
-    while (k > 0 && k + 1 < hex.length) {
-      final b1 = int.tryParse(hex[k], radix: 16) ?? 0;
-      final b2 = int.tryParse(hex[k + 1], radix: 16) ?? 0;
-      if (b1 == 0 && b2 == 0) break;
-      out.add("${["P", "C", "B", "U"][b1 >> 6]}${(((b1 & 0x3F) << 4) | b2).toRadixString(16).toUpperCase().padLeft(3, '0')}");
-      k += 2;
-    }
-    if (mounted) setState(() => _dtcs = out);
-    }
-    Future<void> _loadSongs() async {
-    final Set<File> found = {};
-    for (final dir in ['/storage/emulated/0/Music', '/storage/emulated/0/Download', '/storage/emulated/0']) {
-      final d = Directory(dir);
-      if (!await d.exists()) continue;
-      await for (final item in d.list(recursive: dir != '/storage/emulated/0')) {
-        if (item is File && RegExp(r'\.(mp3|m4a|wav|flac)$', caseSensitive: false).hasMatch(item.path)) found.add(item);
+
+  Future<void> _scanAudioFiles() async {
+    final Set<File> out = {};
+    for (final p in [
+      '/storage/emulated/0/Music',
+      '/storage/emulated/0/Download',
+      '/storage/emulated/0',
+    ]) {
+      final d = Directory(p);
+      if (await d.exists()) {
+        await for (final f in d.list(recursive: p != '/storage/emulated/0')) {
+          if (f is File &&
+              RegExp(r'\.(mp3|m4a|wav|flac)$', caseSensitive: false)
+                  .hasMatch(f.path)) {
+            out.add(f);
+          }
+        }
       }
     }
-    if (mounted) setState(() => _songs = found.toList());
+    if (mounted) setState(() => _tracks = out.toList());
   }
 
-  Future<void> _playSong(int idx) async {
-    if (_songs.isEmpty) return;
-    _songIdx = idx < 0 ? _songs.length - 1 : idx % _songs.length;
+  Future<void> _playTrack(int idx) async {
+    if (_tracks.isEmpty) return;
+    _trackIndex = idx < 0 ? _tracks.length - 1 : idx % _tracks.length;
     setState(() {});
-    await _player.setFilePath(_songs[_songIdx].path);
-    await _player.play();
+    await _audio.setFilePath(_tracks[_trackIndex].path);
+    await _audio.play();
   }
 
-    Widget _gauge(String val, String unit, String sub, bool left) {
-    return CustomPaint(
-      painter: _ArcPainter(left: left, ratio: left ? (_speed / 240).clamp(0.0, 1.0) : (_rpm / 8000).clamp(0.0, 1.0)),
-      child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(val, style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w900, color: Colors.white, height: 1.0)),
-        Text(unit, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.redAccent)),
-        const SizedBox(height: 8),
-        Text(sub, style: const TextStyle(fontSize: 12, color: Colors.white70)),
-      ])),
-    );
+  TextStyle _getCustomTextStyle() {
+    const colors = [
+      Colors.cyanAccent,
+      Colors.white,
+      Colors.redAccent,
+      Colors.lightGreenAccent,
+      Colors.purpleAccent,
+    ];
+    final c = colors[_textColorIdx % colors.length];
+    switch (_textStyleIdx % 4) {
+      case 1:
+        return TextStyle(
+            fontSize: 16,
+            fontStyle: FontStyle.italic,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 3,
+            color: c);
+      case 2:
+        return TextStyle(
+            fontSize: 15,
+            fontFamily: 'monospace',
+            fontWeight: FontWeight.bold,
+            letterSpacing: 2,
+            color: c);
+      case 3:
+        return TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w300,
+            letterSpacing: 5,
+            color: c);
+      default:
+        return TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 2,
+            color: c);
     }
-    Widget _centerHub() {
-    return Column(children: [
-      Text(_clock, style: const TextStyle(fontSize: 42, fontWeight: FontWeight.w900, color: Colors.white, height: 1.0)),
-      Text(_date, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.redAccent)),
-      Expanded(child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Image.asset('assets/carisma.png', fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.directions_car, size: 110, color: Colors.redAccent)),
-      )),
-            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        const CircleAvatar(radius: 26, backgroundColor: Colors.black, backgroundImage: AssetImage('assets/tr_flag.png')),
-        const SizedBox(width: 8),
-        IconButton(icon: const Icon(Icons.navigation, color: Colors.redAccent), onPressed: () => InstalledApps.startApp("com.google.android.apps.maps")),
-        IconButton(icon: const Icon(Icons.queue_music, color: Colors.white), onPressed: () => showModalBottomSheet(context: context, backgroundColor: Colors.black, builder: (_) => _musicSheet())),
-                      IconButton(icon: const Icon(Icons.bluetooth_audio, color: Colors.cyanAccent), onPressed: _switchToBtMusic),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent.withValues(alpha: 0.2)),
-          onPressed: () => showModalBottomSheet(context: context, backgroundColor: Colors.black, builder: (_) => _appsSheet()),
-          child: const Text("MENÜ", style: TextStyle(color: Colors.white)),
-        ),
+  }
 
-                      const SizedBox(width: 8),
-        GestureDetector(
-          onTap: () => setState(() => _teamIdx = (_teamIdx + 1) % _teams.length),
-          child: CircleAvatar(radius: 20, backgroundImage: AssetImage(_teams[_teamIdx]['asset'])),
+  void _editCustomText() {
+    final ctrl = TextEditingController(text: _customText);
+    showDialog(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: Colors.black,
+          title: const Text("Özel Yazı & Stil",
+              style: TextStyle(color: Colors.cyanAccent)),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: ctrl,
+              style: const TextStyle(color: Colors.white),
+              decoration:
+                  const InputDecoration(hintText: "Örn: MITSUBISHI CARISMA"),
+            ),
+            const SizedBox(height: 12),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              ElevatedButton(
+                onPressed: () {
+                  setDialogState(() => _textStyleIdx = (_textStyleIdx + 1) % 4);
+                  setState(() {});
+                },
+                child: const Text("Yazı Tipi"),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  setDialogState(
+                      () => _textColorIdx = (_textColorIdx + 1) % 5);
+                  setState(() {});
+                },
+                child: const Text("Renk"),
+              ),
+            ]),
+          ]),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                final sp = await SharedPreferences.getInstance();
+                await sp.setString('custom_text', ctrl.text);
+                await sp.setInt('text_style_idx', _textStyleIdx);
+                await sp.setInt('text_color_idx', _textColorIdx);
+                if (mounted) {
+                  setState(() => _customText = ctrl.text);
+                  Navigator.pop(context);
+                }
+                Future.microtask(() => ctrl.dispose());
+              },
+              child:
+                  const Text("Kaydet", style: TextStyle(color: Colors.cyanAccent)),
+            ),
+          ],
         ),
-      ]),
-    ]);
-    }
-    @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Row(children: [
-          Expanded(flex: 32, child: _gauge("$_speed", "KM/S", "Hararet: $_temp°C • Yük: %$_load", true)),
-          Expanded(flex: 36, child: _centerHub()),
-          Expanded(flex: 32, child: _gauge("$_rpm", "RPM", "$_volt • STFT ${_stft.toStringAsFixed(0)}%", false)),
-        ]),
       ),
     );
   }
-    Widget _musicSheet() => ListView.builder(
-    itemCount: _songs.length,
-    itemBuilder: (_, i) => ListTile(
-      title: Text(_songs[i].path.split('/').last),
-      onTap: () => _playSong(i),
-    ),
-  );
-    Widget _appsSheet() => FutureBuilder(
-    future: InstalledApps.getInstalledApps(true, false),
-    builder: (_, s) => !s.hasData ? const Center(child: CircularProgressIndicator()) : ListView(
-      children: s.data!.map((a) => ListTile(title: Text(a.name), onTap: () => InstalledApps.startApp(a.packageName))).toList(),
-    ),
-  );
-}
-class _ArcPainter extends CustomPainter {
-  final bool left;
-  final double ratio;
-  _ArcPainter({required this.left, required this.ratio});
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Rect.fromLTWH(8, 8, size.width - 16, size.height - 16);
-    final bg = Paint()..color = Colors.white12..style = PaintingStyle.stroke..strokeWidth = 10..strokeCap = StrokeCap.round;
-    final fg = Paint()..color = Colors.redAccent..style = PaintingStyle.stroke..strokeWidth = 10..strokeCap = StrokeCap.round;
-    final start = left ? 2.3 : 0.84;
-    final sweep = left ? 4.3 : -4.3;
-    canvas.drawArc(rect, start, sweep, false, bg);
-    canvas.drawArc(rect, start, sweep * ratio, false, fg);
+  Widget _sideGauge({
+    required String val,
+    required String unit,
+    required String sub,
+    required double ratio,
+    required bool isLeft,
+  }) {
+    return Column(children: [
+      Expanded(
+        child: CustomPaint(
+          painter: _DepthWingPainter(left: isLeft, ratio: ratio),
+          child: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(val,
+                  style: const TextStyle(
+                      fontSize: 44,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                      height: 1.0)),
+              Text(unit,
+                  style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.redAccent)),
+              const SizedBox(height: 6),
+              Text(sub,
+                  style:
+                      const TextStyle(fontSize: 11, color: Colors.white70)),
+            ]),
+          ),
+        ),
+      ),
+      SizedBox(
+        height: 62,
+        child: isLeft
+            ? const CircleAvatar(
+                radius: 28,
+                backgroundColor: Colors.black,
+                backgroundImage: AssetImage('assets/tr_flag.png'),
+              )
+            : GestureDetector(
+                onTap: () async {
+                  setState(() => _teamIdx = (_teamIdx + 1) % _teams.length);
+                  (await SharedPreferences.getInstance())
+                      .setInt('team_idx', _teamIdx);
+                },
+                child: CircleAvatar(
+                  radius: 28,
+                  backgroundColor: Colors.black,
+                  backgroundImage: AssetImage(_teams[_teamIdx]['asset']),
+                ),
+              ),
+      ),
+    ]);
   }
 
-  @override
-  bool shouldRepaint(covariant _ArcPainter old) => old.ratio != ratio;
-}
+  Widget _centerConsole() {
+    final songName = (_trackIndex >= 0 && _trackIndex < _tracks.length)
+        ? _tracks[_trackIndex]
+            .path
+            .split('/')
+            .last
+            .replaceAll(RegExp(r'\.(mp3|m4a|wav|flac)$', caseSensitive: false), '')
+        : "Müzik Seçilmedi";
+    return Column(children: [
+      Text(_clock,
+          style: const TextStyle(
+              fontSize: 40,
+              fontWeight: FontWeight.w900,
+              color: Colors.white,
+              height: 1.0)),
+      Text(_date,
+          style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: Colors.redAccent)),
+      const SizedBox(height: 4),
+      GestureDetector(
+        onTap: _editCustomText,
+        child: Text(_customText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _getCustomTextStyle()),
+      ),
+      Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Image.asset(
+            'assets/carisma.png',
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => const Icon(Icons.directions_car,
+                size: 90, color: Colors.cyanAccent),
+          ),
+        ),
+      ),
+      GestureDetector(
+        onTap: _showSongsModal,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+          decoration: BoxDecoration(
+              color: Colors.white10, borderRadius: BorderRadius.circular(12)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.music_note, size: 14, color: Colors.cyanAccent),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(songName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.white,
+                      fontWeight: FontWeight.w500)),
+            ),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 4),
+      Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+        IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.navigation, color: Colors.cyanAccent),
+            onPressed: () =>
+                InstalledApps.startApp("com.google.android.apps.maps")),
+        IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow,
+                color: Colors.white),
+            onPressed: () => _isPlaying
+                ? _audio.pause()
+                : (_trackIndex < 0 ? _playTrack(0) : _audio.play())),
+        IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.queue_music, color: Colors.white),
+            onPressed: _showSongsModal),
+        IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.bluetooth_audio,
+                color: Colors.lightBlueAccent),
+            onPressed: _openBtAudio),
+        IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.build_circle,
+                color: _dtcs.isEmpty ? Colors.white54 : Colors.redAccent),
+            onPressed: _showDtcModal),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF3
