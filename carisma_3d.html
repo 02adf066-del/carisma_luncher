@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: transparent; touch-action: none;
+    font-family: sans-serif;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+  .controls {
+    position: fixed; bottom: 6px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 6px; z-index: 10;
+  }
+  .btn {
+    background: rgba(0, 0, 0, 0.65); color: #00ffff;
+    border: 1px solid rgba(0, 255, 255, 0.55); border-radius: 14px;
+    padding: 4px 10px; font-size: 11px; font-weight: bold;
+    letter-spacing: 0.5px; cursor: pointer;
+  }
+  .btn.active { background: rgba(0, 255, 255, 0.25); color: #ffffff; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./three/three.module.js",
+    "three/addons/": "./three/addons/"
+  }
+}
+</script>
+</head>
+<body>
+<div class="controls">
+  <button class="btn" id="btnDoorL" onclick="togglePart('Door_FL', this)">SOL KAPI</button>
+  <button class="btn" id="btnDoorR" onclick="togglePart('Door_FR', this)">SAĞ KAPI</button>
+  <button class="btn" id="btnHood" onclick="togglePart('Hood', this)">KAPUT</button>
+  <button class="btn" id="btnTrunk" onclick="togglePart('Trunk', this)">BAGAJ</button>
+  <button class="btn" id="btnRoof" onclick="togglePart('Sunroof', this)">SUNROOF</button>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(3.4, 1.35, 3.8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x000000, 0);
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.enablePan = false;
+controls.minDistance = 2.2;
+controls.maxDistance = 7.0;
+controls.target.set(0, 0.55, 0);
+
+scene.add(new THREE.AmbientLight(0xffffff, 1.6));
+const dir1 = new THREE.DirectionalLight(0xffffff, 2.2);
+dir1.position.set(5, 8, 5);
+scene.add(dir1);
+const dir2 = new THREE.DirectionalLight(0x00ffff, 1.1);
+dir2.position.set(-5, 3, -4);
+scene.add(dir2);
+
+const parts = {};
+const states = {
+  Door_FL: { open: false, axis: 'y', target: -0.95, current: 0 },
+  Door_FR: { open: false, axis: 'y', target: 0.95, current: 0 },
+  Door_RL: { open: false, axis: 'y', target: -0.95, current: 0 },
+  Door_RR: { open: false, axis: 'y', target: 0.95, current: 0 },
+  Hood:    { open: false, axis: 'x', target: -0.65, current: 0 },
+  Trunk:   { open: false, axis: 'x', target: 0.75, current: 0 },
+  Sunroof: { open: false, axis: 'z', target: -0.35, current: 0, slide: true }
+};
+
+const loader = new GLTFLoader();
+loader.load('./carisma.glb', (gltf) => {
+  const model = gltf.scene;
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const scale = 3.2 / Math.max(size.x, size.y, size.z);
+  model.scale.setScalar(scale);
+  model.position.sub(center.multiplyScalar(scale));
+  model.position.y += (size.y * scale) * 0.45;
+
+  model.traverse((obj) => {
+    for (const key of Object.keys(states)) {
+      if (obj.name && obj.name.toLowerCase().includes(key.toLowerCase())) {
+        parts[key] = obj;
+        states[key].baseRot = obj.rotation[states[key].axis];
+        states[key].basePos = obj.position[states[key].axis];
+      }
+    }
+  });
+  scene.add(model);
+});
+
+window.togglePart = (key, btn) => {
+  if (!states[key]) return;
+  states[key].open = !states[key].open;
+  if (btn) btn.classList.toggle('active', states[key].open);
+};
+
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let downX = 0, downY = 0;
+
+window.addEventListener('pointerdown', (e) => { downX = e.clientX; downY = e.clientY; });
+window.addEventListener('pointerup', (e) => {
+  if (Math.hypot(e.clientX - downX, e.clientY - downY) > 8) return;
+  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(scene.children, true);
+  for (const hit of hits) {
+    let cur = hit.object;
+    while (cur) {
+      for (const key of Object.keys(states)) {
+        if (cur.name && cur.name.toLowerCase().includes(key.toLowerCase())) {
+          window.togglePart(key);
+          return;
+        }
+      }
+      cur = cur.parent;
+    }
+  }
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+function animate() {
+  requestAnimationFrame(animate);
+  for (const [key, st] of Object.entries(states)) {
+    const obj = parts[key];
+    if (!obj) continue;
+    const goal = st.open ? st.target : 0;
+    st.current += (goal - st.current) * 0.12;
+    if (st.slide && st.basePos !== undefined) {
+      obj.position[st.axis] = st.basePos + st.current;
+    } else if (st.baseRot !== undefined) {
+      obj.rotation[st.axis] = st.baseRot + st.current;
+    }
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
