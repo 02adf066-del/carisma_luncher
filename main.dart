@@ -42,12 +42,17 @@ class CarDashboardScreen extends StatefulWidget {
   State<CarDashboardScreen> createState() => _CarDashboardScreenState();
 }
 
-class _CarDashboardScreenState extends State<CarDashboardScreen> {
+class _CarDashboardScreenState extends State<CarDashboardScreen>
+    with TickerProviderStateMixin {
   final AudioPlayer _audio = AudioPlayer();
   StreamSubscription<PlayerState>? _audioSub;
+  StreamSubscription<Duration>? _posSub;
+  StreamSubscription<Duration?>? _durSub;
   List<File> _tracks = [];
   int _trackIndex = -1;
   bool _isPlaying = false;
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
 
   BluetoothConnection? _obd;
   StreamSubscription<Uint8List>? _obdSub;
@@ -71,6 +76,12 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
   int _textColorIdx = 0;
   int _teamIdx = 0;
 
+  late AnimationController _waveCtrl;
+  late Animation<double> _waveAnim;
+
+  static const Color _accentColor = Color(0xFF66D9FF);
+  static const Color _softLineColor = Color(0xFF335566);
+
   final List<Map<String, dynamic>> _teams = [
     {'name': 'Beşiktaş', 'asset': 'assets/bjk_logo.png'},
     {'name': 'Galatasaray', 'asset': 'assets/gs_logi.png'},
@@ -92,6 +103,18 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
         _playTrack(_trackIndex + 1);
       }
     });
+    _posSub = _audio.positionStream.listen((pos) {
+      if (mounted) setState(() => _position = pos);
+    });
+    _durSub = _audio.durationStream.listen((dur) {
+      if (mounted) setState(() => _duration = dur ?? Duration.zero);
+    });
+
+    _waveCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    )..repeat(reverse: true);
+    _waveAnim = CurvedAnimation(parent: _waveCtrl, curve: Curves.easeInOut);
   }
 
   @override
@@ -100,7 +123,10 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
     _reconnTimer?.cancel();
     _clockTimer?.cancel();
     _audioSub?.cancel();
+    _posSub?.cancel();
+    _durSub?.cancel();
     _obdSub?.cancel();
+    _waveCtrl.dispose();
     _audio.dispose();
     _obd?.close().catchError((_) {});
     super.dispose();
@@ -116,28 +142,28 @@ class _CarDashboardScreenState extends State<CarDashboardScreen> {
       _teamIdx = (sp.getInt('team_idx') ?? 0) % _teams.length;
     });
   }
-
-  void _updateClock() {
-    final now = DateTime.now();
-    const months = [
-      "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
-      "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
-    ];
-    const days = [
-      "Pazartesi", "Salı", "Çarşamba", "Perşembe",
-      "Cuma", "Cumartesi", "Pazar"
-    ];
-    final t =
-        "${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}";
-    final d = "${now.day} ${months[now.month - 1]} ${days[now.weekday - 1]}";
-    if (mounted && (t != _clock || d != _date)) {
-      setState(() {
-        _clock = t;
-        _date = d;
-      });
-    }
-  }
   
+void _updateClock() {
+  final now = DateTime.now();
+  const months = [
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+  ];
+  const days = [
+    "Pazartesi", "Salı", "Çarşamba", "Perşembe",
+    "Cuma", "Cumartesi", "Pazar"
+  ];
+  final t =
+      "${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}";
+  final d = "${now.day} ${months[now.month - 1]} ${days[now.weekday - 1]}";
+  if (mounted && (t != _clock || d != _date)) {
+    setState(() {
+      _clock = t;
+      _date = d;
+    });
+  }
+}
+
 Future<void> _startServices() async {
   final perms = <Permission>[
     Permission.audio,
@@ -383,10 +409,10 @@ Future<void> _playTrack(int idx) async {
 
 TextStyle _getCustomTextStyle() {
   const colors = [
-    Colors.cyanAccent,
+    Color(0xFF66D9FF),
     Colors.white,
-    Colors.redAccent,
     Colors.lightGreenAccent,
+    Colors.amberAccent,
     Colors.purpleAccent,
   ];
   final c = colors[_textColorIdx % colors.length];
@@ -419,7 +445,7 @@ TextStyle _getCustomTextStyle() {
           color: c);
   }
 }
-  
+
 void _editCustomText() {
   final ctrl = TextEditingController(text: _customText);
   showDialog(
@@ -428,7 +454,7 @@ void _editCustomText() {
       builder: (ctx, setDialogState) => AlertDialog(
         backgroundColor: Colors.black,
         title: const Text("Özel Yazı & Stil",
-            style: TextStyle(color: Colors.cyanAccent)),
+            style: TextStyle(color: _accentColor)),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(
             controller: ctrl,
@@ -436,7 +462,13 @@ void _editCustomText() {
             decoration:
                 const InputDecoration(hintText: "Örn: MITSUBISHI CARISMA"),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          Wrap(spacing: 6, children: [
+            _presetChip("CARISMA", ctrl, setDialogState),
+            _presetChip("MITSUBISHI", ctrl, setDialogState),
+            _presetChip("İyi Yolculuklar", ctrl, setDialogState),
+          ]),
+          const SizedBox(height: 10),
           Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
             ElevatedButton(
               onPressed: () {
@@ -469,7 +501,7 @@ void _editCustomText() {
               Future.microtask(() => ctrl.dispose());
             },
             child:
-                const Text("Kaydet", style: TextStyle(color: Colors.cyanAccent)),
+                const Text("Kaydet", style: TextStyle(color: _accentColor)),
           ),
         ],
       ),
@@ -477,164 +509,312 @@ void _editCustomText() {
   );
 }
 
-Widget _sideGauge({
-  required String val,
-  required String unit,
-  required String sub,
-  required double ratio,
-  required bool isLeft,
-}) {
-  return Column(children: [
-    Expanded(
-      child: CustomPaint(
-        painter: _DepthWingPainter(left: isLeft, ratio: ratio),
-        child: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(val,
-                style: const TextStyle(
-                    fontSize: 44,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white,
-                    height: 1.0)),
-            Text(unit,
-                style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.redAccent)),
-            const SizedBox(height: 6),
-            Text(sub,
-                style:
-                    const TextStyle(fontSize: 11, color: Colors.white70)),
-          ]),
-        ),
-      ),
-    ),
-    SizedBox(
-      height: 62,
-      child: isLeft
-          ? const CircleAvatar(
-              radius: 28,
-              backgroundColor: Colors.black,
-              backgroundImage: AssetImage('assets/tr_flag.png'),
-            )
-          : GestureDetector(
-              onTap: () async {
-                setState(() => _teamIdx = (_teamIdx + 1) % _teams.length);
-                (await SharedPreferences.getInstance())
-                    .setInt('team_idx', _teamIdx);
-              },
-              child: CircleAvatar(
-                radius: 28,
-                backgroundColor: Colors.black,
-                backgroundImage: AssetImage(_teams[_teamIdx]['asset']),
-              ),
-            ),
-    ),
-  ]);
+Widget _presetChip(String label, TextEditingController ctrl,
+    StateSetter setDialogState) {
+  return ActionChip(
+    backgroundColor: _accentColor.withValues(alpha: 0.15),
+    label: Text(label, style: const TextStyle(fontSize: 11, color: Colors.white)),
+    onPressed: () {
+      ctrl.text = label;
+      setDialogState(() {});
+    },
+  );
 }
   
-  Widget _centerConsole() {
-    final songName = (_trackIndex >= 0 && _trackIndex < _tracks.length)
-        ? _tracks[_trackIndex]
-            .path
-            .split('/')
-            .last
-            .replaceAll(RegExp(r'\.(mp3|m4a|wav|flac)$', caseSensitive: false), '')
-        : "Müzik Seçilmedi";
-    return Column(children: [
-      Text(_clock,
-          style: const TextStyle(
-              fontSize: 40,
-              fontWeight: FontWeight.w900,
-              color: Colors.white,
-              height: 1.0)),
-      Text(_date,
-          style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: Colors.redAccent)),
-      const SizedBox(height: 4),
-      GestureDetector(
-        onTap: _editCustomText,
-        child: Text(_customText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: _getCustomTextStyle()),
-      ),
-      Expanded(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Image.asset(
-            'assets/carisma.png',
-            fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => const Icon(Icons.directions_car,
-                size: 90, color: Colors.cyanAccent),
-          ),
-        ),
-      ),
-      GestureDetector(
-        onTap: _showSongsModal,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-          decoration: BoxDecoration(
-              color: Colors.white10, borderRadius: BorderRadius.circular(12)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.music_note, size: 14, color: Colors.cyanAccent),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(songName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.white,
-                      fontWeight: FontWeight.w500)),
+Widget _bmwGaugePanel() {
+  return LayoutBuilder(
+    builder: (context, constraints) {
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _CapsulePainter(
+                speedRatio: (_speed / 240).clamp(0.0, 1.0),
+                rpmRatio: (_rpm / 8000).clamp(0.0, 1.0),
+                accentColor: _accentColor,
+                lineColor: _softLineColor,
+              ),
             ),
-          ]),
-        ),
-      ),
-      const SizedBox(height: 4),
-      Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-        IconButton(
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.navigation, color: Colors.cyanAccent),
-            onPressed: () =>
-                InstalledApps.startApp("com.google.android.apps.maps")),
-        IconButton(
-            visualDensity: VisualDensity.compact,
-            icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow,
-                color: Colors.white),
-            onPressed: () => _isPlaying
-                ? _audio.pause()
-                : (_trackIndex < 0 ? _playTrack(0) : _audio.play())),
-        IconButton(
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.queue_music, color: Colors.white),
-            onPressed: _showSongsModal),
-        IconButton(
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.bluetooth_audio,
-                color: Colors.lightBlueAccent),
-            onPressed: _openBtAudio),
-        IconButton(
-            visualDensity: VisualDensity.compact,
-            icon: Icon(Icons.build_circle,
-                color: _dtcs.isEmpty ? Colors.white54 : Colors.redAccent),
-            onPressed: _showDtcModal),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF3E1F1F),
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-            minimumSize: const Size(0, 32),
           ),
-          onPressed: _showAppsModal,
-          child: const Text("MENÜ"),
-        ),
-      ]),
-    ]);
-  }
-
+          Positioned(
+            left: 16,
+            top: 0,
+            bottom: 0,
+            width: constraints.maxWidth * 0.25,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text("$_speed",
+                    style: const TextStyle(
+                        fontSize: 54,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
+                        height: 1.0)),
+                const Text("km/h",
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: _accentColor)),
+                const SizedBox(height: 12),
+                Container(height: 2, width: 70, color: _softLineColor),
+                const SizedBox(height: 10),
+                Text("Hararet: $_temp°C",
+                    style: const TextStyle(
+                        fontSize: 11, color: Colors.white70)),
+                Text("Yük: %$_load",
+                    style: const TextStyle(
+                        fontSize: 11, color: Colors.white70)),
+              ],
+            ),
+          ),
+          Positioned(
+            right: 16,
+            top: 0,
+            bottom: 0,
+            width: constraints.maxWidth * 0.25,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text("${(_rpm / 1000).toStringAsFixed(1)}",
+                    style: const TextStyle(
+                        fontSize: 54,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
+                        height: 1.0)),
+                const Text("x1000/min",
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: _accentColor)),
+                const SizedBox(height: 12),
+                Container(height: 2, width: 70, color: _softLineColor),
+                const SizedBox(height: 10),
+                Text("$_volt • STFT ${_stft.toStringAsFixed(0)}%",
+                    style: const TextStyle(
+                        fontSize: 11, color: Colors.white70)),
+              ],
+            ),
+          ),
+          Positioned.fill(
+            child: Column(
+              children: [
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      _obdOk ? Icons.link : Icons.link_off,
+                      size: 14,
+                      color: _obdOk
+                          ? Colors.greenAccent
+                          : (_connecting
+                              ? Colors.amberAccent
+                              : Colors.redAccent),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(_clock,
+                        style: const TextStyle(
+                            fontSize: 34,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                            height: 1.0)),
+                  ],
+                ),
+                Text(_date,
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: _accentColor)),
+                const SizedBox(height: 4),
+                GestureDetector(
+                  onTap: _editCustomText,
+                  child: Text(_customText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _getCustomTextStyle()),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Image.asset(
+                      'assets/carisma.png',
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(
+                          Icons.directions_car,
+                          size: 80,
+                          color: _accentColor),
+                    ),
+                  ),
+                ),
+                GestureDetector(
+                  onTap: _showSongsModal,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 3),
+                    decoration: BoxDecoration(
+                        color: Colors.white10,
+                        borderRadius: BorderRadius.circular(12)),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.music_note,
+                              size: 14, color: _accentColor),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                                (_trackIndex >= 0 &&
+                                        _trackIndex < _tracks.length)
+                                    ? _tracks[_trackIndex]
+                                        .path
+                                        .split('/')
+                                        .last
+                                        .replaceAll(
+                                            RegExp(
+                                                r'\.(mp3|m4a|wav|flac)$',
+                                                caseSensitive: false),
+                                            '')
+                                    : "Müzik Seçilmedi",
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w500)),
+                          ),
+                        ]),
+                        if (_duration.inMilliseconds > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: SizedBox(
+                              width: 120,
+                              height: 2,
+                              child: LinearProgressIndicator(
+                                value: _position.inMilliseconds /
+                                    _duration.inMilliseconds,
+                                backgroundColor: Colors.white12,
+                                valueColor: const AlwaysStoppedAnimation<Color>(
+                                    _accentColor),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      AnimatedBuilder(
+                        animation: _waveAnim,
+                        builder: (context, child) {
+                          final wave =
+                              math.sin(_waveAnim.value * math.pi * 2);
+                          return Transform(
+                            alignment: Alignment.center,
+                            transform: Matrix4.identity()
+                              ..setEntry(3, 2, 0.0015)
+                              ..rotateZ(wave * 0.06)
+                              ..scale(1.0 + wave * 0.05),
+                            child: child,
+                          );
+                        },
+                        child: const CircleAvatar(
+                          radius: 30,
+                          backgroundColor: Colors.black,
+                          backgroundImage: AssetImage('assets/tr_flag.png'),
+                        ),
+                      ),
+                      IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.navigation,
+                              color: _accentColor),
+                          onPressed: () => InstalledApps.startApp(
+                              "com.google.android.apps.maps")),
+                      IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(
+                              _isPlaying
+                                  ? Icons.pause
+                                  : Icons.play_arrow,
+                              color: Colors.white),
+                          onPressed: () => _isPlaying
+                              ? _audio.pause()
+                              : (_trackIndex < 0
+                                  ? _playTrack(0)
+                                  : _audio.play())),
+                      IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.queue_music,
+                              color: Colors.white),
+                          onPressed: _showSongsModal),
+                      IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.bluetooth_audio,
+                              color: Colors.lightBlueAccent),
+                          onPressed: _openBtAudio),
+                      IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(Icons.build_circle,
+                              color: _dtcs.isEmpty
+                                  ? Colors.white54
+                                  : Colors.redAccent),
+                          onPressed: _showDtcModal),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF1F3A3E),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 4),
+                          minimumSize: const Size(0, 32),
+                        ),
+                        onPressed: _showAppsModal,
+                        child: const Text("MENÜ"),
+                      ),
+                      GestureDetector(
+                        onTap: () async {
+                          setState(() =>
+                              _teamIdx = (_teamIdx + 1) % _teams.length);
+                          (await SharedPreferences.getInstance())
+                              .setInt('team_idx', _teamIdx);
+                        },
+                        child: AnimatedBuilder(
+                          animation: _waveAnim,
+                          builder: (context, child) {
+                            final wave = math.sin(
+                                _waveAnim.value * math.pi * 2 + 1.5);
+                            return Transform(
+                              alignment: Alignment.center,
+                              transform: Matrix4.identity()
+                                ..setEntry(3, 2, 0.0015)
+                                ..rotateZ(wave * 0.05)
+                                ..scale(1.0 + wave * 0.05),
+                              child: child,
+                            );
+                          },
+                          child: CircleAvatar(
+                            radius: 30,
+                            backgroundColor: Colors.black,
+                            backgroundImage:
+                                AssetImage(_teams[_teamIdx]['asset']),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+  
   void _showSongsModal() {
     showModalBottomSheet(
       context: context,
@@ -644,9 +824,11 @@ Widget _sideGauge({
         itemBuilder: (_, idx) => ListTile(
           title: Text(_tracks[idx].path.split('/').last,
               style: TextStyle(
-                  color: idx == _trackIndex ? Colors.cyanAccent : Colors.white)),
+                  color: idx == _trackIndex
+                      ? _accentColor
+                      : Colors.white)),
           trailing: idx == _trackIndex
-              ? const Icon(Icons.volume_up, color: Colors.cyanAccent)
+              ? const Icon(Icons.volume_up, color: _accentColor)
               : null,
           onTap: () {
             _playTrack(idx);
@@ -668,7 +850,7 @@ Widget _sideGauge({
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               const Text("Arıza Kodları (DTC)",
                   style: TextStyle(
-                      color: Colors.cyanAccent,
+                      color: _accentColor,
                       fontSize: 18,
                       fontWeight: FontWeight.bold)),
               Row(children: [
@@ -745,87 +927,116 @@ Widget _sideGauge({
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Row(children: [
-          Expanded(
-            flex: 30,
-            child: _sideGauge(
-              val: "$_speed",
-              unit: "KM/S",
-              sub: "Hararet: $_temp°C • Yük: %$_load",
-              ratio: (_speed / 240).clamp(0.0, 1.0),
-              isLeft: true,
-            ),
-          ),
-          Expanded(flex: 40, child: _centerConsole()),
-          Expanded(
-            flex: 30,
-            child: _sideGauge(
-              val: "$_rpm",
-              unit: "RPM",
-              sub: "$_volt • STFT ${_stft.toStringAsFixed(0)}%",
-              ratio: (_rpm / 8000).clamp(0.0, 1.0),
-              isLeft: false,
-            ),
-          ),
-        ]),
+      body: SafeArea(
+        child: _bmwGaugePanel(),
       ),
     );
   }
 }
 
-class _DepthWingPainter extends CustomPainter {
-  final bool left;
-  final double ratio;
+class _CapsulePainter extends CustomPainter {
+  final double speedRatio;
+  final double rpmRatio;
+  final Color accentColor;
+  final Color lineColor;
 
-  _DepthWingPainter({required this.left, required this.ratio});
+  _CapsulePainter({
+    required this.speedRatio,
+    required this.rpmRatio,
+    required this.accentColor,
+    required this.lineColor,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final c = Offset(
-        left ? size.width * 0.62 : size.width * 0.38, size.height * 0.5);
-    final r = math.min(size.width * 0.56, size.height * 0.44);
-    final rect = Rect.fromCircle(center: c, radius: r);
-    final start = left ? 2.15 : 0.99;
-    final sweep = left ? 4.4 : -4.4;
-    final activeColor = Color.lerp(Colors.cyanAccent, Colors.redAccent, ratio)!;
+    final borderPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..color = Colors.white38;
 
-    canvas.drawArc(
-      rect.inflate(10),
-      start,
-      sweep,
-      false,
-      Paint()
-        ..color = activeColor.withValues(alpha: 0.14)
+    final glowPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 10
+      ..color = accentColor.withValues(alpha: 0.15)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12);
+
+    final rect = Rect.fromLTWH(size.width * 0.05, size.height * 0.10,
+        size.width * 0.90, size.height * 0.68);
+    final rrect =
+        RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2));
+
+    canvas.drawRRect(rrect, glowPaint);
+    canvas.drawRRect(rrect, borderPaint);
+
+    if (speedRatio > 0.01) {
+      final speedColor = Color.lerp(
+        const Color(0xFF66D9FF),
+        const Color(0xFF00E5FF),
+        speedRatio,
+      )!;
+      final arcRect = Rect.fromLTWH(
+        rect.left + rect.height * 0.1,
+        rect.top + rect.height * 0.1,
+        rect.height * 0.9,
+        rect.height * 0.9,
+      );
+      final fillPaint = Paint()
+        ..color = speedColor.withValues(alpha: 0.06 + 0.25 * speedRatio)
+        ..style = PaintingStyle.fill;
+      canvas.drawArc(
+          arcRect, math.pi * 0.5, math.pi * 1.1 * speedRatio, true, fillPaint);
+      final arcPaint = Paint()
+        ..color = speedColor.withValues(alpha: 0.4 + 0.6 * speedRatio)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 22
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
-    );
-    canvas.drawArc(
-      rect,
-      start,
-      sweep,
-      false,
-      Paint()
-        ..color = Colors.white12
+        ..strokeWidth = 3 + 4 * speedRatio
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2 + 6 * speedRatio);
+      canvas.drawArc(arcRect, math.pi * 0.5, math.pi * 1.1 * speedRatio, false,
+          arcPaint);
+    }
+
+    if (rpmRatio > 0.01) {
+      final rpmColor = rpmRatio < 0.85
+          ? Color.lerp(const Color(0xFF66D9FF), const Color(0xFF00E5FF),
+              rpmRatio / 0.85)!
+          : Color.lerp(const Color(0xFFFF6B6B), const Color(0xFFFF1744),
+              (rpmRatio - 0.85) / 0.15)!;
+      final arcRect = Rect.fromLTWH(
+        rect.right - rect.height,
+        rect.top + rect.height * 0.1,
+        rect.height * 0.9,
+        rect.height * 0.9,
+      );
+      final fillPaint = Paint()
+        ..color = rpmColor.withValues(alpha: 0.06 + 0.25 * rpmRatio)
+        ..style = PaintingStyle.fill;
+      canvas.drawArc(
+          arcRect, math.pi * 0.5, -math.pi * 1.1 * rpmRatio, true, fillPaint);
+      final arcPaint = Paint()
+        ..color = rpmColor.withValues(alpha: 0.4 + 0.6 * rpmRatio)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 10
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawArc(
-      rect,
-      start,
-      sweep * ratio,
-      false,
-      Paint()
-        ..color = activeColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 10
-        ..strokeCap = StrokeCap.round,
-    );
+        ..strokeWidth = 3 + 4 * rpmRatio
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2 + 6 * rpmRatio);
+      canvas.drawArc(arcRect, math.pi * 0.5, -math.pi * 1.1 * rpmRatio, false,
+          arcPaint);
+    }
+
+    final linePaint = Paint()
+      ..color = lineColor
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(
+        Offset(rect.left + 16, rect.center.dy + 38),
+        Offset(rect.left + rect.width * 0.24, rect.center.dy + 38),
+        linePaint);
+    canvas.drawLine(
+        Offset(rect.right - rect.width * 0.24, rect.center.dy + 38),
+        Offset(rect.right - 16, rect.center.dy + 38),
+        linePaint);
   }
 
   @override
-  bool shouldRepaint(covariant _DepthWingPainter old) => old.ratio != ratio;
+  bool shouldRepaint(covariant _CapsulePainter old) =>
+      old.speedRatio != speedRatio || old.rpmRatio != rpmRatio;
 }
