@@ -16,7 +16,8 @@ dependencies:
   on_audio_query_pluse: ^3.0.1
   permission_handler: ^11.3.0
   installed_apps: ^1.5.0
-
+  webview_flutter: ^4.10.0
+  
 flutter:
   uses-material-design: true
   assets:
